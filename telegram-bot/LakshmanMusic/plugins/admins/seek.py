@@ -1,0 +1,105 @@
+#
+# Copyright (C) 2021-2022 by LakshmanMusic, < https://github.com/LakshmanMusic >.
+#
+# This file is part of < https://github.com/LakshmanMusic/LakshmanMusic > project,
+# and is released under the "GNU v3.0 License Agreement".
+# Please see < https://github.com/LakshmanMusic/LakshmanMusic/blob/master/LICENSE >
+#
+# All rights reserved.
+
+from pyrogram import filters
+from pyrogram.types import Message
+
+from LakshmanMusic import YouTube, app
+from LakshmanMusic.core.call import Lakshman
+from LakshmanMusic.misc import db
+from LakshmanMusic.utils import AdminRightsCheck, seconds_to_min
+from LakshmanMusic.utils.group_controls import schedule_ephemeral_delete
+from LakshmanMusic.utils.inline import close_markup
+from config import BANNED_USERS
+
+
+@app.on_message(
+    filters.command(["seek", "cseek", "seekback", "cseekback"])
+    & filters.group
+    & ~BANNED_USERS
+)
+@AdminRightsCheck
+async def seek_comm(cli, message: Message, _, chat_id):
+    if len(message.command) == 1:
+        sent = await message.reply_text(_["admin_20"])
+        schedule_ephemeral_delete(sent)
+        return
+    query = message.text.split(None, 1)[1].strip()
+    if not query.isnumeric():
+        sent = await message.reply_text(_["admin_21"])
+        schedule_ephemeral_delete(sent)
+        return
+    playing = db.get(chat_id)
+    if not playing:
+        sent = await message.reply_text(_["queue_2"])
+        schedule_ephemeral_delete(sent)
+        return
+    duration_seconds = int(playing[0]["seconds"])
+    if duration_seconds == 0:
+        sent = await message.reply_text(_["admin_22"])
+        schedule_ephemeral_delete(sent)
+        return
+    file_path = playing[0]["file"]
+    duration_played = int(playing[0]["played"])
+    duration_to_skip = int(query)
+    duration = playing[0]["dur"]
+    if message.command[0][-2] == "c":
+        if (duration_played - duration_to_skip) <= 5:
+            to_seek = 0
+        else:
+            to_seek = duration_played - duration_to_skip
+    else:
+        if (duration_seconds - (duration_played + duration_to_skip)) <= 5:
+            sent = await message.reply_text(
+                text=_["admin_23"].format(seconds_to_min(duration_played), duration),
+                reply_markup=close_markup(_),
+            )
+            schedule_ephemeral_delete(sent)
+            return
+        to_seek = duration_played + duration_to_skip
+    mystic = await message.reply_text(_["admin_24"])
+    if "vid_" in file_path:
+        n, file_path = await YouTube.video(playing[0]["vidid"], True)
+        if n == 0:
+            schedule_ephemeral_delete(mystic)
+            sent = await message.reply_text(_["admin_22"])
+            schedule_ephemeral_delete(sent)
+            return
+    check = (playing[0]).get("speed_path")
+    if check:
+        file_path = check
+    if "index_" in file_path:
+        file_path = playing[0]["vidid"]
+    import asyncio
+    start_t = asyncio.get_running_loop().time()
+    try:
+        await Lakshman.seek_stream(
+            chat_id,
+            file_path,
+            seconds_to_min(to_seek),
+            duration,
+            playing[0]["streamtype"],
+        )
+    except:
+        sent = await mystic.edit_text(_["admin_26"], reply_markup=close_markup(_))
+        schedule_ephemeral_delete(sent)
+        return
+    elapsed = min(2, int(round(asyncio.get_running_loop().time() - start_t)))
+    final_pos = max(0, min(duration_seconds - 1, to_seek + elapsed))
+    db[chat_id][0]["played"] = final_pos
+    try:
+        from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
+        await sync_chat_state(chat_id)
+    except Exception:
+        pass
+    sent = await mystic.edit_text(
+        text=_["admin_25"].format(seconds_to_min(final_pos), message.from_user.mention),
+        reply_markup=close_markup(_),
+    )
+    schedule_ephemeral_delete(sent)

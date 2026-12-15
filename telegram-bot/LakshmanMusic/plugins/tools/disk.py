@@ -1,0 +1,217 @@
+#
+# Copyright (C) 2021-2022 by LakshmanMusic, < https://github.com/LakshmanMusic >.
+#
+# This file is part of < https://github.com/LakshmanMusic/LakshmanMusic > project,
+# and is released under the "GNU v3.0 License Agreement".
+# Please see < https://github.com/LakshmanMusic/LakshmanMusic/blob/master/LICENSE >
+#
+# All rights reserved.
+
+import asyncio
+import os
+import shutil
+from shutil import disk_usage
+
+from humanize import naturalsize
+from pyrogram import filters
+from pyrogram.types import InlineKeyboardMarkup, Message
+from LakshmanMusic.utils.inline.buttons import styled_button
+
+from LakshmanMusic import app
+from LakshmanMusic.misc import SUDOERS
+
+# Constants
+CLEANABLE_FOLDERS = ["downloads", "cache", "temp"]
+MAX_FOLDER_DEPTH = 3  # How many subfolder levels to show
+
+
+def get_folder_stats(folder: str) -> tuple[int, int]:
+    """Get total size and file count for a folder."""
+    total_size = 0
+    file_count = 0
+    for root, _, files in os.walk(folder):
+        file_count += len(files)
+        for file in files:
+            try:
+                total_size += os.path.getsize(os.path.join(root, file))
+            except (OSError, PermissionError):
+                continue
+    return total_size, file_count
+
+
+def get_folder_structure(folder: str, depth: int = 0) -> dict[str, tuple[int, int]]:
+    """Get folder structure with sizes and counts up to specified depth."""
+    if depth > MAX_FOLDER_DEPTH:
+        return {}
+
+    structure = {}
+    try:
+        for item in os.listdir(folder):
+            path = os.path.join(folder, item)
+            if os.path.isdir(path):
+                size, count = get_folder_stats(path)
+                structure[item] = (size, count, get_folder_structure(path, depth + 1))
+    except (OSError, PermissionError):
+        pass
+    return structure
+
+
+def format_folder_structure(
+    structure: dict[str, tuple[int, int, dict]], indent: int = 0
+) -> str:
+    """Format folder structure for display."""
+    if not structure:
+        return ""
+
+    msg = ""
+    prefix = "    " * indent
+    for name, (size, count, substructure) in sorted(structure.items()):
+        msg += f"{prefix}📁 {name}/\n"
+        msg += f"{prefix}├ Files: <code>{count}</code>\n"
+        msg += f"{prefix}└ Size: <code>{naturalsize(size)}</code>\n"
+        msg += format_folder_structure(substructure, indent + 1)
+    return msg
+
+
+async def create_cleanable_folders():
+    """Ensure all cleanable folders exist."""
+    for folder in CLEANABLE_FOLDERS:
+        if not os.path.exists(folder):
+            os.makedirs(folder)
+
+
+@app.on_message(filters.command("clean") & SUDOERS)
+async def show_storage(_, message: Message):
+    """Show storage overview with cleaning options."""
+    await create_cleanable_folders()
+
+    # Get folder statistics
+    folder_info = {}
+    for folder in CLEANABLE_FOLDERS:
+        total_size, file_count = get_folder_stats(folder)
+        structure = get_folder_structure(folder)
+        folder_info[folder] = {
+            "size": total_size,
+            "count": file_count,
+            "structure": structure,
+        }
+
+    total_files = sum(info["count"] for info in folder_info.values())
+    total_size = sum(info["size"] for info in folder_info.values())
+
+    # Get disk statistics
+    total_disk, used_disk, free_disk = disk_usage("/")
+    used_percent = (used_disk / total_disk) * 100
+    free_percent = (free_disk / total_disk) * 100
+
+    # Prepare message
+    msg = (
+        "<b>🗄 Storage Overview</b>\n\n"
+        f"<b>📦 Total Storage Used:</b> <code>{naturalsize(total_size)}</code>\n"
+        f"<b>📝 Total Files:</b> <code>{total_files}</code>\n\n"
+    )
+
+    # Add folder information
+    for folder in CLEANABLE_FOLDERS:
+        info = folder_info[folder]
+        msg += (
+            f"<b>📁 {folder}/</b>\n"
+            f"├ Files: <code>{info['count']}</code>\n"
+            f"└ Size : <code>{naturalsize(info['size'])}</code>\n"
+        )
+
+        # Add folder structure if not empty
+        if info["structure"]:
+            msg += "\n<u>Subfolders:</u>\n"
+            msg += format_folder_structure(info["structure"])
+
+        msg += "\n"
+
+    # Disk information
+    msg += (
+        "<b>💾 Disk Information</b>\n"
+        f"├ Total: <code>{naturalsize(total_disk)}</code>\n"
+        f"├ Used : <code>{naturalsize(used_disk)}</code> ({used_percent:.1f}%)\n"
+        f"└ Free : <code>{naturalsize(free_disk)}</code> ({free_percent:.1f}%)\n\n"
+        "<i>Select folders to clean below</i>"
+    )
+
+    # Create buttons
+    buttons = []
+    row = []
+    for folder in CLEANABLE_FOLDERS:
+        row.append(
+            styled_button(
+                f"🧹 {folder.capitalize()}",
+                style="primary",
+                callback_data=f"clean_{folder}",
+            )
+        )
+        if len(row) == 2:
+            buttons.append(row)
+            row = []
+    if row:
+        buttons.append(row)
+
+    buttons.append([styled_button("🚀 Clean All", style="danger", callback_data="clean_all")])
+
+    await message.reply_text(
+        msg, reply_markup=InlineKeyboardMarkup(buttons), disable_web_page_preview=True
+    )
+
+
+async def clean_folder(folder: str) -> tuple[bool, str]:
+    """Clean stale temp files in a specific folder while preserving active VC media & recovery files."""
+    try:
+        from LakshmanMusic.utils.download_manager import (
+            collect_active_media_paths,
+            is_protected_recovery_or_session_path,
+        )
+
+        active_paths = collect_active_media_paths()
+        if os.path.exists(folder):
+            for root, dirs, files in os.walk(folder, topdown=False):
+                for fname in files:
+                    fpath = os.path.join(root, fname)
+                    if is_protected_recovery_or_session_path(fpath):
+                        continue
+                    if os.path.realpath(fpath) in active_paths:
+                        continue
+                    try:
+                        os.remove(fpath)
+                    except OSError:
+                        pass
+                for dname in dirs:
+                    dpath = os.path.join(root, dname)
+                    try:
+                        if not os.listdir(dpath):
+                            os.rmdir(dpath)
+                    except OSError:
+                        pass
+        os.makedirs(folder, exist_ok=True)
+        return True, f"✅ <b>{folder}/</b> cleaned safely (active VC & recovery files preserved)"
+    except Exception as e:
+        return False, f"❌ Failed to clean {folder}/\n<code>{e}</code>"
+
+
+@app.on_callback_query(filters.regex(r"^clean_(downloads|cache|temp|all)$") & SUDOERS)
+async def handle_clean_callback(_, query):
+    """Handle all cleaning callbacks."""
+    action = query.data.split("_")[1]
+
+    if action == "all":
+        results = []
+        for folder in CLEANABLE_FOLDERS:
+            success, message = await clean_folder(folder)
+            results.append(message)
+            await asyncio.sleep(0.5)
+
+        await query.answer("Cleaned all folders")
+        await query.message.edit_text("\n".join(results))
+        return
+
+    success, message = await clean_folder(action)
+    await query.answer("✅ Done" if success else "❌ Error")
+    await query.message.edit_text(message)
+    await asyncio.sleep(2)
+    await show_storage(_, query.message)
