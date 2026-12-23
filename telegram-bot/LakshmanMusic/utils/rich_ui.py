@@ -34,8 +34,16 @@ LOGGER = logging.getLogger(__name__)
 _VALID_STYLES = ("primary", "success", "danger")
 _HTTP_CLIENT: Optional[httpx.AsyncClient] = None
 _TAG_RE = re.compile(r"<[^>]+>")
+_HREF_UNQUOTED_RE = re.compile(r'<a(\s+[^>]*?\bhref=)([^"\'>\s]+)', re.IGNORECASE)
 _RICH_SUPPORTED: Optional[bool] = None
 _STYLE_SUPPORTED: Optional[bool] = None
+
+
+def _normalize_bot_api_html(text: str) -> str:
+    """Quote unquoted Pyrogram `<a href=tg://user?id=...>` links for strict Bot API HTML parser."""
+    if not text:
+        return ""
+    return _HREF_UNQUOTED_RE.sub(r'<a\1"\2"', str(text))
 
 
 def _get_bot_token() -> str:
@@ -238,15 +246,16 @@ def _build_rich_html(
     parts: List[str] = []
     if title:
         lvl = max(1, min(6, int(heading_level)))
-        parts.append(f"<h{lvl}>{title}</h{lvl}>")
-    clean_body = str(body_html or "").strip()
+        parts.append(f"<h{lvl}>{_normalize_bot_api_html(title)}</h{lvl}>")
+    clean_body = _normalize_bot_api_html(str(body_html or "").strip())
     if clean_body:
         parts.append(f"<p>{clean_body.replace(chr(10), '<br>')}</p>")
     if table_rows:
         parts.append("<hr>")
-        parts.append(_table_to_rich_html(table_headers or (), table_rows))
+        norm_rows = [(_normalize_bot_api_html(k), _normalize_bot_api_html(v)) for k, v in table_rows]
+        parts.append(_table_to_rich_html(table_headers or (), norm_rows))
     if quote_html:
-        parts.append(f"<blockquote>{quote_html.replace(chr(10), '<br>')}</blockquote>")
+        parts.append(f"<blockquote>{_normalize_bot_api_html(quote_html).replace(chr(10), '<br>')}</blockquote>")
     if embed_buttons and button_rows:
         parts.append("<hr>")
         for row in button_rows:
@@ -269,8 +278,8 @@ def _build_html_text(
     """Build crisp standard Telegram HTML (no ugly forced blockquote box unless asked)."""
     parts: List[str] = []
     if title:
-        parts.append(f"<b>{title}</b>")
-    clean = str(body_html or "").strip()
+        parts.append(f"<b>{_normalize_bot_api_html(title)}</b>")
+    clean = _normalize_bot_api_html(str(body_html or "").strip())
     if clean:
         if quote_body and "<blockquote" not in clean.lower():
             tag = "blockquote expandable" if expandable else "blockquote"
@@ -281,7 +290,7 @@ def _build_html_text(
         parts.append(_table_to_fallback_html(table_headers or (), table_rows))
     if quote_html:
         tag = "blockquote expandable" if expandable else "blockquote"
-        parts.append(f"<{tag}>{quote_html}</blockquote>")
+        parts.append(f"<{tag}>{_normalize_bot_api_html(quote_html)}</blockquote>")
     return "\n\n".join(parts) if parts else clean
 
 
@@ -459,8 +468,15 @@ async def send_rich_panel(
         ok, data = await _bot_api_post("sendPhoto", payload)
         if ok:
             return {"ok": True, "mode": "photo_html", "result": data.get("result")}
-        LOGGER.warning("sendPhoto URL failed (%s): %s", photo_url[:60], data.get("description") or data)
-        if reply_markup and "style" in str(data.get("description") or "").lower():
+        err_desc = str(data.get("description") or data)
+        LOGGER.warning("sendPhoto URL failed (%s): %s", photo_url[:60], err_desc)
+        if "parse entities" in err_desc.lower():
+            payload_plain = {k: v for k, v in payload.items() if k != "parse_mode"}
+            payload_plain["caption"] = _strip_html(html_text)[:1024]
+            ok, data = await _bot_api_post("sendPhoto", payload_plain)
+            if ok:
+                return {"ok": True, "mode": "photo_plain", "result": data.get("result")}
+        if reply_markup and "style" in err_desc.lower():
             payload["reply_markup"] = {"inline_keyboard": _strip_button_styles(btn_rows)}
             ok, data = await _bot_api_post("sendPhoto", payload)
             if ok:

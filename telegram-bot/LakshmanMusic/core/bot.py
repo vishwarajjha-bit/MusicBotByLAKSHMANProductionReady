@@ -6,6 +6,7 @@
 #
 # All rights reserved.
 
+import re
 import sys
 
 from pyrogram import Client, errors
@@ -38,7 +39,8 @@ class Lakshman(Client):
         self.id = self.me.id
         self.name = self.me.first_name + " " + (self.me.last_name or "")
         self.username = self.me.username
-        self.mention = self.me.mention
+        raw_mention = str(self.me.mention or self.name or "")
+        self.mention = re.sub(r'<a\s+href=([^"\'>\s]+)>', r'<a href="\1">', raw_mention, flags=re.IGNORECASE)
 
         try:
             from LakshmanMusic.utils.bot_commands import register_bot_commands
