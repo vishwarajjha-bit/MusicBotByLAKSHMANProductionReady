@@ -26,10 +26,8 @@ def help_pannel(_, START: bool | int | None = None, is_sudo: bool = True):
     from LakshmanMusic.utils.bot_i18n import get_help_menu_labels
 
     labels = get_help_menu_labels(str(_.get("name", "en")))
-    fx_label = labels["fx"]
-    wrapped_label = labels["wrapped"]
-    miniapp_label = labels["miniapp"]
     guide_label = labels["guide"]
+    from LakshmanMusic.utils.font import small_caps
 
     rows = [
         [
@@ -48,9 +46,8 @@ def help_pannel(_, START: bool | int | None = None, is_sudo: bool = True):
             styled_button(text=_["H_B_9"], style="primary", callback_data="help_callback hb9"),
         ],
         [
-            styled_button(text=fx_label, style="success", callback_data="help_callback hb10"),
-            styled_button(text=wrapped_label, style="success", callback_data="help_callback hb11"),
-            styled_button(text=miniapp_label, style="success", callback_data="help_callback hb12"),
+            styled_button(text=f"⚡ {small_caps('admin & api')}", style="success", callback_data="help_callback hb10"),
+            styled_button(text=f"📨 {small_caps('auto-dm & vc')}", style="success", callback_data="help_callback hb11"),
         ],
     ]
 

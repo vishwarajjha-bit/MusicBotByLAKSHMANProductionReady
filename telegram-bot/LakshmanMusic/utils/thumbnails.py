@@ -142,7 +142,7 @@ async def fetch_image(url: str | None):
     if not url:
         return None
     try:
-        from LakshmanMusic.platforms.race_downloader import _get_shared_http_client
+        from LakshmanMusic.platforms.api_downloader import _get_shared_http_client
 
         client = _get_shared_http_client()
         resp = await client.get(url, timeout=4.5)

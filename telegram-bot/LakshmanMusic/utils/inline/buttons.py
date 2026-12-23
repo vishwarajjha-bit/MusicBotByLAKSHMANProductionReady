@@ -69,11 +69,9 @@ def _serialize_button(btn: Any) -> tuple[dict[str, Any], bool]:
         if val is not None:
             d[attr] = val
 
-    web_app = getattr(btn, "web_app", None)
-    if web_app is not None:
-        wa_url = getattr(web_app, "url", None) or (web_app.get("url") if isinstance(web_app, dict) else None)
-        if wa_url:
-            d["web_app"] = {"url": wa_url}
+    emoji_id = getattr(btn, "_lakshman_icon_emoji_id", None) or getattr(btn, "icon_custom_emoji_id", None)
+    if emoji_id and getattr(config, "RICH_CUSTOM_EMOJIS", False):
+        d["icon_custom_emoji_id"] = str(emoji_id)
 
     return d, has_style
 

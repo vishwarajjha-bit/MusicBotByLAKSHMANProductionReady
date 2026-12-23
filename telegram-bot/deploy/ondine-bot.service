@@ -1,6 +1,6 @@
 [Unit]
-Description=LakshmanMusic Telegram VC Bot (Ondine Bridge)
-After=network-online.target ondine-miniapp.service
+Description=LakshmanMusic Standalone Telegram VC Bot
+After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=180
 StartLimitBurst=5
@@ -8,11 +8,11 @@ StartLimitBurst=5
 [Service]
 Type=simple
 User=ubuntu
-WorkingDirectory=/home/ubuntu/ondine-music/telegram-bot
-EnvironmentFile=/home/ubuntu/ondine-music/telegram-bot/.env
-ExecStart=/home/ubuntu/ondine-music/telegram-bot/.venv/bin/python -m LakshmanMusic
+WorkingDirectory=/home/ubuntu/telegram-bot
+EnvironmentFile=/home/ubuntu/telegram-bot/.env
+ExecStart=/home/ubuntu/telegram-bot/.venv/bin/python -m LakshmanMusic
 Restart=on-failure
-RestartSec=25
+RestartSec=15
 
 [Install]
 WantedBy=multi-user.target

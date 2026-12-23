@@ -20,8 +20,30 @@ from LakshmanMusic.utils.admin_rights import resolve_display_mention
 from LakshmanMusic.utils.database import is_active_chat, is_nonadmin_chat
 from LakshmanMusic.utils.decorators.language import languageCB
 from LakshmanMusic.utils.group_controls import schedule_ephemeral_delete
+import os
+
+from LakshmanMusic import YouTube
 from LakshmanMusic.utils.inline import close_markup, speed_markup
-from LakshmanMusic.utils.miniapp_bridge import _resolve_playable_source
+
+
+async def _resolve_speed_source(item: dict) -> str | None:
+    if not item:
+        return None
+    for key in ("file", "stream_url"):
+        val = str(item.get(key) or "").strip()
+        if val and (os.path.exists(val) or val.startswith(("http://", "https://"))):
+            return val
+    vidid = str(item.get("vidid") or "").strip()
+    if vidid and vidid not in ("telegram", "soundcloud", "live"):
+        try:
+            is_video = str(item.get("streamtype") or "") == "video"
+            path, _direct = await YouTube.download(vidid, None, videoid=True, video=is_video)
+            if path:
+                item["file" if _direct else "stream_url"] = path
+                return path
+        except Exception:
+            pass
+    return None
 from LakshmanMusic.utils.speed_utils import (
     format_speed_label,
     is_normal_speed,
@@ -45,7 +67,7 @@ async def playback(cli, message: Message, _, chat_id):
     duration_seconds = int(playing[0]["seconds"])
     if duration_seconds == 0:
         return await message.reply_text(_["admin_27"])
-    file_path = await _resolve_playable_source(playing[0], prefer_original=True)
+    file_path = await _resolve_speed_source(playing[0])
     if not file_path:
         return await message.reply_text(_["admin_27"])
     upl = speed_markup(_, chat_id)
@@ -78,7 +100,7 @@ async def del_back_playlist(client, CallbackQuery, _):
     duration_seconds = int(playing[0]["seconds"])
     if duration_seconds == 0:
         return await CallbackQuery.answer(_["admin_27"], show_alert=True)
-    file_path = await _resolve_playable_source(playing[0], prefer_original=True)
+    file_path = await _resolve_speed_source(playing[0])
     if not file_path:
         return await CallbackQuery.answer(_["admin_27"], show_alert=True)
     target_speed = normalize_speed_value(speed)
@@ -123,12 +145,6 @@ async def del_back_playlist(client, CallbackQuery, _):
         return
     if chat_id in checker:
         checker.remove(chat_id)
-    try:
-        from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-        asyncio.create_task(sync_chat_state(chat_id))
-    except Exception:
-        pass
     sent = await mystic.edit_text(
         text=_["admin_34"].format(speed_label, actor_mention),
         reply_markup=close_markup(_),

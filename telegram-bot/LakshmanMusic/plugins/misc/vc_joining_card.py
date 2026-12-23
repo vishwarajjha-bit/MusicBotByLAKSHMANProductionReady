@@ -91,7 +91,7 @@ _WATCHER_ACTIVE_INTERVAL = 2.0
 _WATCHER_IDLE_INTERVAL = 8.0
 _WATCHER_LOOP_TICK = 1.0
 _watcher_wake: Optional[asyncio.Event] = None
-_watcher_started = False
+_watcher_task: Optional[asyncio.Task] = None
 
 
 def _get_watcher_wake() -> asyncio.Event:
@@ -367,10 +367,10 @@ async def prewarm_vc_joining_card(
     """Pre-warm group metadata, call_id mapping & real Join VC URL in background."""
     target_chat_id = _resolve_target_chat_id(chat_id)
     try:
-        ensure_vc_joining_card_watcher_started()
         if not await is_vc_joining_card_enabled(target_chat_id):
             return
         _ENABLED_CHATS.add(target_chat_id)
+        await sync_vc_joining_card_watcher_state()
         await asyncio.gather(
             _get_cached_chat_meta(target_chat_id),
             _get_or_fetch_real_vc_link(int(chat_id), assistant_client=assistant_client),
@@ -690,21 +690,15 @@ async def _hydrate_enabled_chats_once() -> None:
 
 
 async def vc_joining_card_watcher() -> None:
-    """Lightweight on-demand watcher so `/joiningcard on` works reliably with OR without music."""
+    """Lazy on-demand watcher: runs ONLY while at least one chat has `/joiningcard on`."""
+    global _watcher_task
     wake = _get_watcher_wake()
-    # Allow bot + userbots a brief moment to finish boot
-    await asyncio.sleep(3.0)
-    await _hydrate_enabled_chats_once()
-
-    while True:
-        try:
-            if not _ENABLED_HYDRATED:
-                await _hydrate_enabled_chats_once()
-
+    try:
+        await _hydrate_enabled_chats_once()
+        while True:
             if not _ENABLED_CHATS:
-                wake.clear()
-                await wake.wait()
-                continue
+                # Stop task completely when zero chats have joining card enabled
+                break
 
             now = time.monotonic()
             skip_ids = _build_skip_ids()
@@ -762,29 +756,30 @@ async def vc_joining_card_watcher() -> None:
                 await asyncio.wait_for(wake.wait(), timeout=_WATCHER_LOOP_TICK)
             except asyncio.TimeoutError:
                 pass
-        except asyncio.CancelledError:
-            break
-        except Exception as exc:
-            LOGGER.warning("vc_joining_card_watcher recovered from error: %s", exc)
-            await asyncio.sleep(2.0)
+    except asyncio.CancelledError:
+        pass
+    except Exception as exc:
+        LOGGER.warning("vc_joining_card_watcher stopped after error: %s", exc)
+    finally:
+        if _watcher_task is asyncio.current_task():
+            _watcher_task = None
 
 
-def ensure_vc_joining_card_watcher_started() -> None:
-    global _watcher_started
-    if _watcher_started:
-        return
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    _watcher_started = True
-    loop.create_task(vc_joining_card_watcher())
-
-
-try:
-    ensure_vc_joining_card_watcher_started()
-except Exception:
-    pass
+async def sync_vc_joining_card_watcher_state() -> bool:
+    """Start watcher ONLY if >=1 chat has /joiningcard enabled; stop it when 0 enabled."""
+    global _watcher_task
+    await _hydrate_enabled_chats_once()
+    if _ENABLED_CHATS:
+        if _watcher_task is None or _watcher_task.done():
+            _watcher_task = asyncio.create_task(vc_joining_card_watcher())
+        else:
+            _wake_joining_card_watcher()
+        return True
+    task = _watcher_task
+    _watcher_task = None
+    if task is not None and not task.done():
+        task.cancel()
+    return False
 
 
 async def _enable_joining_card_for_chat(chat_id: int) -> None:
@@ -792,7 +787,7 @@ async def _enable_joining_card_for_chat(chat_id: int) -> None:
     await vc_joining_card_on(cid)
     _ENABLED_CHATS.add(cid)
     _CHAT_NEXT_POLL_AT[cid] = 0.0
-    ensure_vc_joining_card_watcher_started()
+    await sync_vc_joining_card_watcher_state()
     asyncio.create_task(prewarm_vc_joining_card(cid))
     _wake_joining_card_watcher()
 
@@ -804,10 +799,10 @@ async def _disable_joining_card_for_chat(chat_id: int) -> None:
     _CHAT_NEXT_POLL_AT.pop(cid, None)
     _CHAT_HAS_LIVE_VC.pop(cid, None)
     clear_vc_joining_card_state(cid)
+    await sync_vc_joining_card_watcher_state()
 
 
 async def _execute_joining_card_toggle(client, message: Message) -> None:
-    ensure_vc_joining_card_watcher_started()
     chat_id = message.chat.id
     args = list(getattr(message, "command", []) or [])
     if len(args) < 2:
@@ -847,7 +842,6 @@ async def _execute_joining_card_toggle(client, message: Message) -> None:
     filters.command(["joiningcard", "vcjoin", "joincard"]) & filters.group & ~BANNED_USERS
 )
 async def vc_joining_card_toggle_command(client, message: Message):
-    ensure_vc_joining_card_watcher_started()
     # Anonymous Group Admin -> 1-tap inline verification flow
     if is_group_anonymous_message(message):
         return await prompt_anonymous_verification(
@@ -874,7 +868,6 @@ async def vc_joining_card_toggle_command(client, message: Message):
 
 @app.on_callback_query(filters.regex(r"^vcjcard_set\|(-?\d+)\|(on|off)$") & ~BANNED_USERS)
 async def cb_vc_joining_card_toggle(client, query: CallbackQuery):
-    ensure_vc_joining_card_watcher_started()
     from_user = getattr(query, "from_user", None)
     if not from_user:
         return
@@ -917,8 +910,7 @@ _vc_lifecycle_filter = filters.create(
 
 @app.on_message(_vc_lifecycle_filter & filters.group, group=-1)
 async def _reset_joining_card_on_vc_lifecycle(client, message: Message):
-    """Reset presence & wake watcher immediately when a group's Voice Chat starts or ends."""
-    ensure_vc_joining_card_watcher_started()
+    """Reset presence & wake watcher only when a chat has joining cards enabled."""
     chat = getattr(message, "chat", None)
     if not chat or not getattr(chat, "id", None):
         return
@@ -929,11 +921,10 @@ async def _reset_joining_card_on_vc_lifecycle(client, message: Message):
         try:
             if await is_vc_joining_card_enabled(cid):
                 _ENABLED_CHATS.add(cid)
-                # Fresh VC just started -> empty present set is already initialized so
-                # even the very first member who started/joined VC gets a Joining Card!
                 vc_joining_card_tracker.mark_initialized(cid)
                 _CHAT_HAS_LIVE_VC[cid] = True
                 _CHAT_NEXT_POLL_AT[cid] = 0.0
+                await sync_vc_joining_card_watcher_state()
                 _wake_joining_card_watcher()
         except Exception:
             pass

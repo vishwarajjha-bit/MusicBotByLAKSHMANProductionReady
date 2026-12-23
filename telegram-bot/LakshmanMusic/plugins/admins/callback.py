@@ -214,16 +214,6 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             reply_markup=close_markup(_),
         )
         schedule_ephemeral_delete(sent)
-        try:
-            from LakshmanMusic.utils.miniapp_bridge import (
-                ensure_now_playing_controls,
-                sync_chat_state,
-            )
-
-            await ensure_now_playing_controls(chat_id, force_repost=True)
-            asyncio.create_task(sync_chat_state(chat_id))
-        except Exception:
-            pass
     elif command == "Resume":
         if await is_music_playing(chat_id):
             return await CallbackQuery.answer(_["admin_3"], show_alert=True)
@@ -235,16 +225,6 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             reply_markup=close_markup(_),
         )
         schedule_ephemeral_delete(sent)
-        try:
-            from LakshmanMusic.utils.miniapp_bridge import (
-                ensure_now_playing_controls,
-                sync_chat_state,
-            )
-
-            await ensure_now_playing_controls(chat_id, force_repost=True)
-            asyncio.create_task(sync_chat_state(chat_id))
-        except Exception:
-            pass
     elif command == "Autoplay":
         current = await get_autoplay(chat_id)
         new_state = not current
@@ -269,12 +249,6 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             )
         except Exception:
             pass
-        try:
-            from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-            asyncio.create_task(sync_chat_state(chat_id))
-        except Exception:
-            pass
         if new_state:
             try:
                 from LakshmanMusic.utils.autoplay_prefetch import schedule_next_preload
@@ -294,12 +268,6 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
         await set_loop(chat_id, 0)
         await Lakshman.stop_stream(chat_id)
         await Lakshman.stop_stream_force(chat_id)
-        try:
-            from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-            asyncio.create_task(sync_chat_state(chat_id))
-        except Exception:
-            pass
         sent = await CallbackQuery.message.reply_text(
             _["admin_5"].format(mention), reply_markup=close_markup(_)
         )
@@ -341,9 +309,6 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                     schedule_ephemeral_delete([CallbackQuery.message, sent])
                     try:
                         await Lakshman.stop_stream(chat_id)
-                        from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-                        asyncio.create_task(sync_chat_state(chat_id))
                         return
                     except:
                         return
@@ -363,9 +328,6 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                     )
                     schedule_ephemeral_delete([CallbackQuery.message, sent])
                     await Lakshman.stop_stream(chat_id)
-                    from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-                    asyncio.create_task(sync_chat_state(chat_id))
                     return
                 except:
                     return
@@ -382,13 +344,15 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                 except Exception:
                     pass
                 head["mystic"] = None
-            from LakshmanMusic.utils.miniapp_bridge import (
-                _resolve_playable_source,
-                ensure_now_playing_controls,
-                sync_chat_state,
-            )
-
-            queued_src = await _resolve_playable_source(head, prefer_original=True)
+            queued_src = str(head.get("file") or head.get("stream_url") or "").strip()
+            if str(queued_src).startswith("vid_") and head.get("vidid"):
+                fp, _direct = await YouTube.download(
+                    head["vidid"],
+                    None,
+                    videoid=True,
+                    video=(str(head.get("streamtype")) == "video"),
+                )
+                queued_src = fp
             if not queued_src:
                 sent = await CallbackQuery.message.reply_text(_["call_6"])
                 schedule_ephemeral_delete(sent)
@@ -423,11 +387,6 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                 )
                 schedule_ephemeral_delete(sent)
             head["mystic"] = None
-            await ensure_now_playing_controls(chat_id, force_repost=True)
-            try:
-                asyncio.create_task(sync_chat_state(chat_id))
-            except Exception:
-                pass
             return
         await CallbackQuery.answer()
         queued = check[0]["file"]
@@ -654,12 +613,6 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             except Exception:
                 pass
         try:
-            from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-            asyncio.create_task(sync_chat_state(chat_id))
-        except Exception:
-            pass
-        try:
             from LakshmanMusic.utils.autoplay_prefetch import schedule_next_preload
 
             schedule_next_preload(chat_id)
@@ -760,13 +713,16 @@ async def markup_timer():
                         await mystic.edit_reply_markup(reply_markup=markup)
                 except Exception:
                     pass
-                try:
-                    from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-                    await sync_chat_state(chat_id)
-                except:
-                    continue
             except:
                 continue
+
+
+@app.on_callback_query(filters.regex(r"^SearchAgain\|(-?\d+)$") & ~BANNED_USERS)
+async def search_again_cb(client, query):
+    await query.answer(
+        "Use /play <song name or link> to search again!",
+        show_alert=True,
+    )
 
 
 asyncio.create_task(markup_timer())

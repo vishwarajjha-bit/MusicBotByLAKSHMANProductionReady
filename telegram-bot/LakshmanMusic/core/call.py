@@ -143,12 +143,6 @@ async def _clear_(chat_id: int, *, preserve_transition_guard: bool = False):
         pass
     await remove_active_video_chat(chat_id)
     await remove_active_chat(chat_id)
-    try:
-        from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-        await asyncio.wait_for(sync_chat_state(chat_id), timeout=4.0)
-    except Exception:
-        pass
 
 
 _PYTGCALLS_KWARGS = (
@@ -835,147 +829,6 @@ class Call(PyTgCalls):
                 cur["speed_path"] = out
                 cur["speed"] = target_speed
 
-    @capture_internal_err
-    async def apply_audio_fx(self, chat_id: int, file_path: str, fx_mode: str, playing):
-        from LakshmanMusic.utils.vc_features import (
-            build_fx_ffmpeg_filter,
-            build_fx_output_path,
-            get_fx_speed_factor,
-            normalize_fx_mode,
-        )
-
-        target_fx = normalize_fx_mode(fx_mode)
-        if not target_fx:
-            raise AssistantErr("Unsupported audio effect mode.")
-
-        assistant = await group_assistant(self, chat_id)
-        t_start = asyncio.get_running_loop().time()
-        head = playing[0]
-        target_vidid = str(head.get("vidid") or "").strip()
-        target_orig_file = str(head.get("file") or "").strip()
-        video_mode = str(head.get("streamtype") or "audio") == "video"
-
-        prev_fx = str(head.get("fx_mode") or "normal")
-        prev_speed = float(head.get("speed") or get_fx_speed_factor(prev_fx) or 1.0)
-        target_speed = get_fx_speed_factor(target_fx)
-
-        # Always process from the original clean source (never chain-encode an FX/speed file)
-        source_path = str(file_path or "").strip()
-        prev_derived = {
-            str(head.get("speed_path") or "").strip(),
-            str(head.get("fx_path") or "").strip(),
-        }
-        if source_path in prev_derived:
-            if target_orig_file and (
-                target_orig_file.startswith(("http://", "https://"))
-                or os.path.isfile(target_orig_file)
-            ):
-                source_path = target_orig_file
-            elif str(head.get("stream_url") or "").startswith(("http://", "https://")):
-                source_path = str(head["stream_url"]).strip()
-
-        ffmpeg_filter = build_fx_ffmpeg_filter(target_fx)
-        if ffmpeg_filter:
-            chatdir = os.path.join(os.getcwd(), "playback", "fx", target_fx)
-            os.makedirs(chatdir, exist_ok=True)
-            out = build_fx_output_path(
-                chatdir,
-                source_path,
-                target_fx,
-                vidid=target_vidid,
-                video_mode=video_mode,
-            )
-            if not (os.path.isfile(out) and os.path.getsize(out) > 1024):
-                if video_mode and abs(target_speed - 1.0) > 0.01:
-                    vs = round(1.0 / target_speed, 6)
-                    ffmpeg_cmd = (
-                        f'ffmpeg -y -i "{source_path}" -filter:v "setpts={vs}*PTS" '
-                        f'-filter:a "{ffmpeg_filter}" -ar 48000 -ac 2 -preset ultrafast "{out}"'
-                    )
-                elif video_mode:
-                    ffmpeg_cmd = (
-                        f'ffmpeg -y -i "{source_path}" -c:v copy '
-                        f'-filter:a "{ffmpeg_filter}" -ar 48000 -ac 2 "{out}"'
-                    )
-                else:
-                    ffmpeg_cmd = (
-                        f'ffmpeg -y -i "{source_path}" -vn -filter:a "{ffmpeg_filter}" '
-                        f'-ar 48000 -ac 2 -c:a aac -b:a 192k "{out}"'
-                    )
-                proc = await asyncio.create_subprocess_shell(
-                    cmd=ffmpeg_cmd,
-                    stdin=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                await proc.communicate()
-                if not (os.path.isfile(out) and os.path.getsize(out) > 1024):
-                    raise AssistantErr("Failed to apply audio effect to this track.")
-        else:
-            out = source_path
-
-        orig_seconds = int(head.get("old_second") or head.get("seconds") or 0)
-        if target_fx == "normal" and orig_seconds > 0:
-            dur = orig_seconds
-        else:
-            try:
-                probed_dur = await asyncio.get_running_loop().run_in_executor(
-                    None, check_duration, out
-                )
-            except Exception:
-                probed_dur = None
-            if isinstance(probed_dur, (int, float)) and probed_dur > 0:
-                dur = int(probed_dur)
-            elif orig_seconds > 0:
-                dur = max(1, int(round(orig_seconds / target_speed)))
-            else:
-                dur = int(head.get("seconds") or 0)
-
-        elapsed_wait = asyncio.get_running_loop().time() - t_start
-        effective_played = float(head.get("played") or 0) + elapsed_wait
-        played, con_seconds = speed_converter(
-            effective_played, target_speed, current_speed=prev_speed
-        )
-        if dur > 2 and con_seconds >= dur:
-            con_seconds = max(0, dur - 2)
-            played = seconds_to_min(con_seconds)
-        duration = seconds_to_min(dur)
-        xx = f"-ss {played}" if con_seconds > 0 else None
-        stream = self._build_stream(out, video=video_mode, ffmpeg=xx)
-
-        def _is_same_active_track() -> bool:
-            active = db.get(chat_id)
-            if not active:
-                return False
-            cur = active[0]
-            if target_vidid and str(cur.get("vidid") or "").strip() == target_vidid:
-                return True
-            return str(cur.get("file") or "").strip() == target_orig_file
-
-        if _is_same_active_track():
-            _mark_stream_transition(chat_id, 3.0)
-            await self._play_on_assistant(assistant, chat_id, stream)
-        else:
-            raise AssistantErr("Active track changed while applying audio effect.")
-
-        if _is_same_active_track():
-            cur = db[chat_id][0]
-            if not cur.get("old_dur"):
-                cur["old_dur"] = cur["dur"]
-                cur["old_second"] = cur["seconds"]
-            cur["played"] = con_seconds
-            cur["fx_mode"] = target_fx
-            if target_fx == "normal":
-                cur["dur"] = cur.get("old_dur") or duration
-                cur["seconds"] = int(cur.get("old_second") or dur)
-                cur["fx_path"] = None
-                cur["speed_path"] = None
-                cur["speed"] = 1.0
-            else:
-                cur["dur"] = duration
-                cur["seconds"] = dur
-                cur["fx_path"] = out
-                cur["speed"] = target_speed
-
     async def force_stop_stream(self, chat_id: int):
         await delete_old_message(chat_id)
         try:
@@ -1012,7 +865,7 @@ class Call(PyTgCalls):
         if raw and not raw.startswith(("vid_", "live_", "index_")) and os.path.isfile(raw):
             if video:
                 try:
-                    from LakshmanMusic.platforms.race_downloader import (
+                    from LakshmanMusic.platforms.api_downloader import (
                         _probe_media_info,
                         is_validated_local_media,
                         mark_validated_local_media,
@@ -1909,12 +1762,6 @@ class Call(PyTgCalls):
                 await add_active_video_chat(chat_id)
             else:
                 await remove_active_video_chat(chat_id)
-            try:
-                from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-                asyncio.create_task(sync_chat_state(chat_id))
-            except Exception:
-                pass
             if videoid == "telegram":
                 button = stream_markup(_, chat_id)
                 run = await _send_stream_card(
@@ -1975,12 +1822,6 @@ class Call(PyTgCalls):
                 if db.get(chat_id):
                     db[chat_id][0]["mystic"] = run
                     db[chat_id][0]["markup"] = "stream"
-        try:
-            from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-            asyncio.create_task(sync_chat_state(chat_id))
-        except Exception:
-            pass
         try:
             from LakshmanMusic.utils.autoplay_prefetch import schedule_next_preload
 

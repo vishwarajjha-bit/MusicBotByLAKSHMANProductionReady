@@ -16,7 +16,6 @@ from pytgcalls.exceptions import NoActiveGroupCall
 
 import config
 from LakshmanMusic import (
-    AllSupport,
     Apple,
     Deezer,
     Gaana,
@@ -52,12 +51,6 @@ from config import BANNED_USERS, lyrical
 
 
 async def _edit_failed_fetch(mystic, _, chat_id, text=None):
-    try:
-        from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-        asyncio.create_task(sync_chat_state(int(chat_id)))
-    except Exception:
-        pass
     markup = InlineKeyboardMarkup(failed_fetch_markup(_, chat_id))
     return await mystic.edit_text(text or _["play_3"], reply_markup=markup)
 
@@ -320,98 +313,6 @@ async def play_commnd(
                 return await _edit_stream_error(mystic, _, chat_id, e)
             return
         return
-    else:
-        raw_pl_input = url or (
-            message.text.split(None, 1)[1].strip()
-            if message.text and len(message.text.split()) > 1
-            else ""
-        )
-        from LakshmanMusic.utils.playlists_sync import (
-            build_playlist_miniapp_url,
-            can_queue_playlist_in_vc,
-            enqueue_playlist_tracks_to_vc,
-            extract_ondine_playlist_id,
-            resolve_shared_playlist,
-        )
-        from LakshmanMusic.utils.inline.buttons import styled_button
-
-        ondine_pl_id = extract_ondine_playlist_id(raw_pl_input)
-        if ondine_pl_id:
-            mystic = await _get_mystic(stop_search=True)
-            shared_pl = await resolve_shared_playlist(ondine_pl_id)
-            if not shared_pl or not shared_pl.get("tracks"):
-                return await mystic.edit_text(
-                    "❌ <b>Sʜᴀʀᴇᴅ ᴘʟᴀʏʟɪsᴛ ɴᴏᴛ ғᴏᴜɴᴅ ᴏʀ ᴇᴍᴘᴛʏ.</b>\n"
-                    "Gᴇɴᴇʀᴀᴛᴇ ᴀ ғʀᴇsʜ Sʜᴀʀᴇ ʟɪɴᴋ ғʀᴏᴍ ᴛʜᴇ Mɪɴɪ Aᴘᴘ ᴏʀ <code>/playlist</code>."
-                )
-            pl_name = str(shared_pl.get("name") or "Shared Playlist")
-            is_allowed_vc = await can_queue_playlist_in_vc(
-                client,
-                message.chat.id,
-                user_id,
-                sender_chat_id=getattr(message.sender_chat, "id", None),
-            )
-            if not is_allowed_vc:
-                miniapp_url = build_playlist_miniapp_url(
-                    str(shared_pl.get("id") or ondine_pl_id),
-                    bot_username=getattr(app, "username", "") or "",
-                    mini_app_short_name=str(getattr(config, "MINI_APP_SHORT_NAME", "") or ""),
-                    mini_app_url=str(getattr(config, "MINI_APP_URL", "") or ""),
-                )
-                rows = []
-                if miniapp_url:
-                    rows.append(
-                        [
-                            styled_button(
-                                text="🎧 Pʟᴀʏ ɪɴ Mɪɴɪ Aᴘᴘ (Pᴇʀsᴏɴᴀʟ)",
-                                url=miniapp_url,
-                                style="success",
-                            )
-                        ]
-                    )
-                rows.append([styled_button(text=_["CLOSE_BUTTON"], callback_data="close", style="danger")])
-                import html as _html
-
-                return await mystic.edit_text(
-                    "<blockquote>"
-                    f"🔒 <b>Aᴅᴍɪɴ Oɴʟʏ — Vᴄ Pʟᴀʏʟɪsᴛ Qᴜᴇᴜᴇ</b>\n\n"
-                    f"🎵 <b>Pʟᴀʏʟɪsᴛ :</b> {_html.escape(pl_name[:44])} (<code>{len(shared_pl['tracks'])} tracks</code>)\n"
-                    "Oɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs ᴄᴀɴ ǫᴜᴇᴜᴇ ᴀ ғᴜʟʟ ᴘʟᴀʏʟɪsᴛ ᴅɪʀᴇᴄᴛʟʏ ɪɴᴛᴏ Vᴏɪᴄᴇ Cʜᴀᴛ.\n\n"
-                    "🎧 <i>Tᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴘʟᴀʏ ᴛʜɪs ᴘʟᴀʏʟɪsᴛ ɴᴀᴛɪᴠᴇʟʏ ɪɴ ʏᴏᴜʀ Oɴᴅɪɴᴇ Mɪɴɪ Aᴘᴘ (Pᴇʀsᴏɴᴀʟ Mᴏᴅᴇ)!</i>"
-                    "</blockquote>",
-                    reply_markup=InlineKeyboardMarkup(rows),
-                    disable_web_page_preview=True,
-                )
-            try:
-                await mystic.edit_text(
-                    render_loading_bar(
-                        35,
-                        f"Queueing {len(shared_pl['tracks'])} tracks…",
-                        title=pl_name,
-                        mode="playlist",
-                        channel=channel,
-                    ),
-                    disable_web_page_preview=True,
-                )
-            except Exception:
-                pass
-            try:
-                res = await enqueue_playlist_tracks_to_vc(
-                    chat_id=chat_id,
-                    original_chat_id=message.chat.id,
-                    tracks=shared_pl["tracks"],
-                    playlist_name=pl_name,
-                    requester_name=user_name,
-                    requester_id=user_id,
-                    video=bool(video),
-                    status_msg=mystic,
-                )
-                if not res.get("ok"):
-                    return await mystic.edit_text(f"❌ {res.get('error', 'Could not queue playlist.')}")
-            except Exception as e:
-                return await _edit_stream_error(mystic, _, chat_id, e)
-            return
-
     try:
         if url:
             is_yt_url = await YouTube.exists(url)
@@ -566,18 +467,6 @@ async def play_commnd(
                 except Exception as e:
                     return await _edit_stream_error(mystic, _, chat_id, e)
                 return
-            elif await AllSupport.valid(url):
-                from LakshmanMusic.utils.url_safety import is_safe_public_url
-
-                if not is_safe_public_url(url):
-                    return await _stop_and_fail()
-                try:
-                    details, track_id = await AllSupport.track(url)
-                except Exception:
-                    return await _stop_and_fail()
-                streamtype = "youtube"
-                details.get("thumb")
-                cap = _["play_10"].format(details["title"], details["duration_min"])
             else:
                 try:
                     await Lakshman.stream_call(url)

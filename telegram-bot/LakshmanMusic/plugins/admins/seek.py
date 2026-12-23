@@ -93,11 +93,6 @@ async def seek_comm(cli, message: Message, _, chat_id):
     elapsed = min(2, int(round(asyncio.get_running_loop().time() - start_t)))
     final_pos = max(0, min(duration_seconds - 1, to_seek + elapsed))
     db[chat_id][0]["played"] = final_pos
-    try:
-        from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-        await sync_chat_state(chat_id)
-    except Exception:
-        pass
     sent = await mystic.edit_text(
         text=_["admin_25"].format(seconds_to_min(final_pos), message.from_user.mention),
         reply_markup=close_markup(_),

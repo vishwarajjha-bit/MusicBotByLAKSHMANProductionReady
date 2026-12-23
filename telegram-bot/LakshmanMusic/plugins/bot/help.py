@@ -55,6 +55,8 @@ async def helper_private(client: app, update: types.Message | types.CallbackQuer
         except MessageNotModified:
             pass
     else:
+        from LakshmanMusic.utils.rich_ui import send_rich_panel
+
         try:
             await update.delete()
         except Exception:
@@ -63,18 +65,28 @@ async def helper_private(client: app, update: types.Message | types.CallbackQuer
         _ = get_string(language)
         keyboard = help_pannel(_)
         cap = _["help_1"].format(get_safe_support_url(app.username))
-        try:
-            await update.reply_photo(
-                photo=START_IMG_URL,
-                caption=cap,
-                reply_markup=keyboard,
-            )
-        except Exception:
-            await update.reply_text(
-                text=cap,
-                reply_markup=keyboard,
-                disable_web_page_preview=True,
-            )
+        res = await send_rich_panel(
+            update.chat.id,
+            title=None,
+            body_html=cap,
+            buttons=keyboard.inline_keyboard,
+            photo_url=START_IMG_URL,
+            typing_effect=True,
+            fallback_client=client,
+        )
+        if not res.get("ok"):
+            try:
+                await update.reply_photo(
+                    photo=START_IMG_URL,
+                    caption=cap,
+                    reply_markup=keyboard,
+                )
+            except Exception:
+                await update.reply_text(
+                    text=cap,
+                    reply_markup=keyboard,
+                    disable_web_page_preview=True,
+                )
 
 
 @app.on_message(filters.command(["help"]) & filters.group & ~BANNED_USERS)
@@ -106,7 +118,6 @@ async def helper_cb(client, CallbackQuery, _):
         "hb9": helpers.HELP_9,
         "hb10": helpers.HELP_10,
         "hb11": helpers.HELP_11,
-        "hb12": helpers.HELP_12,
     }
     if cb in page_map:
         localized = get_localized_help_page(lang, cb, page_map[cb])
@@ -148,7 +159,7 @@ async def send_full_user_guide(client, CallbackQuery: types.CallbackQuery):
             "LakshmanMusic_User_Guide",
             "complete user guide (txt)",
             "complete user guide (pdf)",
-            "all listener commands, formats, live lyrics & mini app features.",
+            "all listener commands, formats, live lyrics & autoplay features.",
         ),
     }
     file_prefix, txt_title, pdf_title, subtitle = role_meta[role]

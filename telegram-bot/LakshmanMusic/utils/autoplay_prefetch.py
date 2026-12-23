@@ -260,6 +260,112 @@ def _build_diverse_autoplay_queries(popped_title: str) -> list[str]:
     return queries
 
 
+def _parse_autoplay_api_tracks(payload: Any) -> list[Dict[str, Any]]:
+    """Normalize generic `/autoplay` JSON payload into candidate track dicts."""
+    raw_tracks: Any = None
+    if isinstance(payload, list):
+        raw_tracks = payload
+    elif isinstance(payload, dict):
+        for key in ("tracks", "results", "items", "data"):
+            val = payload.get(key)
+            if isinstance(val, list):
+                raw_tracks = val
+                break
+    if not isinstance(raw_tracks, list):
+        return []
+
+    out: list[Dict[str, Any]] = []
+    for item in raw_tracks:
+        if not isinstance(item, dict):
+            continue
+        vid = _extract_yt_id(
+            item.get("video_id")
+            or item.get("vidid")
+            or item.get("id")
+            or item.get("url")
+            or item.get("link")
+        )
+        title = str(item.get("title") or "").strip()
+        if not vid or not title:
+            continue
+        dur_raw = item.get("duration") or item.get("duration_sec") or item.get("duration_min")
+        thumb = str(item.get("thumbnail") or item.get("thumb") or "").strip()
+        if not thumb:
+            thumb = f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+        candidate: Dict[str, Any] = {
+            "vidid": vid,
+            "title": title,
+            "duration_min": _format_dur_mmss(dur_raw),
+            "thumb": thumb,
+        }
+        artist = str(item.get("artist") or item.get("channel") or "").strip()
+        if artist:
+            candidate["artist"] = artist
+        out.append(candidate)
+    return out
+
+
+async def _fetch_api_autoplay_candidates(
+    video_id: str, seed_id: Optional[str] = None
+) -> list[Dict[str, Any]]:
+    """Fetch Autoplay recommendations from the active configured Music API `/autoplay` endpoint."""
+    from LakshmanMusic.utils.runtime_api_config import get_active_api_config
+
+    base_url, api_key, _source = get_active_api_config()
+    clean_vid = _extract_yt_id(video_id)
+    if not base_url or not clean_vid:
+        return []
+
+    params: Dict[str, str] = {"video_id": clean_vid}
+    if api_key:
+        params["api_key"] = api_key
+    clean_seed = _extract_yt_id(seed_id)
+    if clean_seed and clean_seed != clean_vid:
+        params["seed_id"] = clean_seed
+
+    url = f"{base_url.rstrip('/')}/autoplay"
+    try:
+        import httpx
+
+        client = None
+        close_after = False
+        try:
+            from LakshmanMusic.platforms.api_downloader import _get_shared_http_client
+
+            client = _get_shared_http_client()
+        except Exception:
+            client = None
+
+        if client is None:
+            client = httpx.AsyncClient(timeout=8.0, follow_redirects=True)
+            close_after = True
+
+        resp = None
+        try:
+            for attempt in range(2):
+                resp = await client.get(url, params=params, timeout=8.0)
+                if resp.status_code in (408, 425, 500, 502, 503, 504) and attempt == 0:
+                    await asyncio.sleep(0.5)
+                    continue
+                break
+        finally:
+            if close_after:
+                await client.aclose()
+
+        if resp is None or resp.status_code != 200:
+            LOGGER.debug(
+                "Active API /autoplay returned HTTP %s for %s; falling back to YouTube related",
+                getattr(resp, "status_code", "?"),
+                clean_vid,
+            )
+            return []
+
+        return _parse_autoplay_api_tracks(resp.json())
+    except Exception as exc:
+        LOGGER.debug("Active API /autoplay lookup failed for %s: %s", clean_vid, exc)
+        return []
+
+
 async def _pick_autoplay_candidates(
     chat_id: int,
     popped_vid: str,
@@ -295,7 +401,26 @@ async def _pick_autoplay_candidates(
         return True
 
     if popped_vid and popped_vid not in _NON_YT_VIDS:
-        # 1. Primary: YouTube Watch-Page related videos
+        # Tier 1: Generic active Music API /autoplay recommendations with smart seed rotation
+        active_seed = seed_id or _AUTOPLAY_SEEDS.get(chat_id)
+        api_tracks = await _fetch_api_autoplay_candidates(popped_vid, seed_id=active_seed)
+        for d in api_tracks:
+            if _accept(d) and len(candidates) >= limit:
+                return candidates
+
+        if not candidates and active_seed and active_seed != popped_vid:
+            fresh_tracks = await _fetch_api_autoplay_candidates(popped_vid, seed_id=None)
+            found_fresh = False
+            for d in fresh_tracks:
+                if _accept(d):
+                    found_fresh = True
+                    if len(candidates) >= limit:
+                        _AUTOPLAY_SEEDS[chat_id] = popped_vid
+                        return candidates
+            if found_fresh:
+                _AUTOPLAY_SEEDS[chat_id] = popped_vid
+
+        # Tier 2: YouTube watch-page related videos fallback
         try:
             related_ids = await YouTube.get_related_videos(popped_vid)
         except Exception:
@@ -382,12 +507,6 @@ async def _preload_worker(chat_id: int) -> None:
                             item["file"] = fp
                             if fp not in autoclean:
                                 autoclean.append(fp)
-                            try:
-                                from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-                                asyncio.create_task(sync_chat_state(chat_id))
-                            except Exception:
-                                pass
                             break
                 elif fp:
                     nxt["stream_url"] = fp

@@ -44,12 +44,6 @@ async def admins(Client, message: Message, _, chat_id):
         return
     random.shuffle(check)
     check.insert(0, popped)
-    try:
-        from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-        await sync_chat_state(chat_id)
-    except Exception:
-        pass
     sent = await message.reply_text(
         _["admin_16"].format(message.from_user.mention), reply_markup=close_markup(_)
     )

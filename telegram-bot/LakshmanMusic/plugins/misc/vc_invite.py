@@ -53,7 +53,7 @@ INVITE_GROUP = -1
 POLL_INTERVAL_SECONDS = 1.5
 
 _wake_event: Optional[asyncio.Event] = None
-_watcher_started = False
+_watcher_task: Optional[asyncio.Task] = None
 
 
 def _get_wake_event() -> asyncio.Event:
@@ -189,15 +189,15 @@ async def _fetch_live_vc_participant_ids(chat_id: int) -> Optional[Set[int]]:
 
 
 async def vc_invite_watcher() -> None:
-    """Lightweight on-demand watcher: sleeps silently when idle, polls every 1.5s while invites exist."""
+    """Lazy on-demand watcher: runs ONLY while at least one chat has pending VC invites."""
+    global _watcher_task
     wake = _get_wake_event()
-    while True:
-        try:
+    try:
+        while True:
             chat_ids = vc_invite_tracker.active_chat_ids()
             if not chat_ids:
-                wake.clear()
-                await wake.wait()
-                continue
+                # Auto-stop cleanly when there are no pending invites
+                break
 
             for cid in chat_ids:
                 if not vc_invite_tracker.has_pending(cid):
@@ -209,35 +209,45 @@ async def vc_invite_watcher() -> None:
                     continue
 
                 if participant_ids is None:
-                    # VC ended -> delete leftover invite boxes cleanly
                     await clear_vc_invite_boxes(cid, delete_messages=True)
                 elif participant_ids:
                     await _apply_reconcile_actions(cid, participant_ids)
 
-            await asyncio.sleep(POLL_INTERVAL_SECONDS)
-        except asyncio.CancelledError:
-            break
-        except Exception as exc:
-            LOGGER.warning("vc_invite_watcher recovered from error: %s", exc)
-            await asyncio.sleep(POLL_INTERVAL_SECONDS)
+            wake.clear()
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=POLL_INTERVAL_SECONDS)
+            except asyncio.TimeoutError:
+                pass
+    except asyncio.CancelledError:
+        pass
+    except Exception as exc:
+        LOGGER.warning("vc_invite_watcher recovered from error: %s", exc)
+    finally:
+        if _watcher_task is asyncio.current_task():
+            _watcher_task = None
 
 
-def ensure_vc_invite_watcher_started() -> None:
-    global _watcher_started
-    if _watcher_started:
+def _start_invite_watcher_if_needed() -> None:
+    """Start the lazy VC invite watcher ONLY when an invite box is actually active."""
+    global _watcher_task
+    if _watcher_task is not None and not _watcher_task.done():
+        _wake_watcher()
         return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    _watcher_started = True
-    loop.create_task(vc_invite_watcher())
+    _watcher_task = loop.create_task(vc_invite_watcher())
 
 
-try:
-    ensure_vc_invite_watcher_started()
-except Exception:
-    pass
+def _stop_invite_watcher_if_idle() -> None:
+    global _watcher_task
+    if vc_invite_tracker.active_chat_ids():
+        return
+    task = _watcher_task
+    _watcher_task = None
+    if task is not None and not task.done():
+        task.cancel()
 
 
 async def _execute_invite_toggle(client, message: Message) -> None:
@@ -261,6 +271,7 @@ async def _execute_invite_toggle(client, message: Message) -> None:
     elif state in ("off", "disable", "no", "0"):
         await vc_invite_off(chat_id)
         await clear_vc_invite_boxes(chat_id, delete_messages=True)
+        _stop_invite_watcher_if_idle()
         await message.reply_text(
             format_invite_toggle_box(False, updated=True),
             disable_web_page_preview=True,
@@ -277,7 +288,6 @@ async def _execute_invite_toggle(client, message: Message) -> None:
     filters.command(["invite", "vcinvite"]) & filters.group & ~BANNED_USERS
 )
 async def vc_invite_toggle_command(client, message: Message):
-    ensure_vc_invite_watcher_started()
 
     # Anonymous Group Admin -> 1-tap inline verification flow
     if is_group_anonymous_message(message):
@@ -318,7 +328,6 @@ _vc_invite_filter = getattr(
     group=INVITE_GROUP,
 )
 async def handle_vc_members_invited(client, message: Message):
-    ensure_vc_invite_watcher_started()
     chat_id = message.chat.id
 
     try:
@@ -377,4 +386,4 @@ async def handle_vc_members_invited(client, message: Message):
         except Exception:
             pass
 
-    _wake_watcher()
+    _start_invite_watcher_if_needed()

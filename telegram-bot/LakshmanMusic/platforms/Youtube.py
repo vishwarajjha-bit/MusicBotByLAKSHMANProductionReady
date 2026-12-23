@@ -68,7 +68,7 @@ httpx.post = _patched_post
 httpx.get = _patched_get
 
 # ── Config (strictly from environment) ───────────────────────
-from LakshmanMusic.platforms.race_downloader import (
+from LakshmanMusic.platforms.api_downloader import (
     get_api_key,
     get_api_url,
     get_music_api_key,
@@ -163,11 +163,15 @@ async def check_file_size(link):
 
 async def download_assistant(query, dl_type):
     safe, ext = urllib.parse.quote(query), "mp3" if dl_type == "audio" else "mp4"
-    if API_KEY:
+    api_url = get_api_url()
+    api_key = get_api_key()
+    if not api_url:
+        return ""
+    if api_key:
         if dl_type == "video":
-            return f"{API_URL}/downloads/{API_KEY}/youtube.com/{safe}.mp4?quality=720"
-        return f"{API_URL}/downloads/{API_KEY}/youtube.com/{safe}.{ext}"
-    return f"{API_URL}/download?query={safe}&dl_type={dl_type}"
+            return f"{api_url}/downloads/{api_key}/youtube.com/{safe}.mp4?quality=720"
+        return f"{api_url}/downloads/{api_key}/youtube.com/{safe}.{ext}"
+    return f"{api_url}/download?query={safe}&dl_type={dl_type}"
 
 
 # ── YouTubeAPI ────────────────────────────────────────────────
@@ -614,7 +618,7 @@ class YouTubeAPI:
         if videoid:
             link = self.base + link
         link = self._clean_link(link)
-        if API_URL:
+        if get_api_url():
             d = await self._fetch_details(link)
             if d and d.get("title"):
                 return d["title"]
@@ -631,7 +635,7 @@ class YouTubeAPI:
         if videoid:
             link = self.base + link
         link = self._clean_link(link)
-        if API_URL:
+        if get_api_url():
             d = await self._fetch_details(link)
             if d and d.get("duration_min"):
                 return d["duration_min"]
@@ -648,7 +652,7 @@ class YouTubeAPI:
         if videoid:
             link = self.base + link
         link = self._clean_link(link)
-        if API_URL:
+        if get_api_url():
             d = await self._fetch_details(link)
             if d and d.get("thumbnail"):
                 return d["thumbnail"]
@@ -685,11 +689,15 @@ class YouTubeAPI:
             link = self.listbase + link
         link = self._clean_link(link)
         params = {"link": link, "limit": limit}
-        if API_KEY:
-            params["api_key"] = API_KEY
+        api_url = get_api_url()
+        api_key = get_api_key()
+        if not api_url:
+            return None
+        if api_key:
+            params["api_key"] = api_key
         try:
             r = await (await self.get_client()).get(
-                f"{API_URL}/playlist", params=params
+                f"{api_url}/playlist", params=params
             )
             if r.status_code == 200:
                 return r.json().get("videos")

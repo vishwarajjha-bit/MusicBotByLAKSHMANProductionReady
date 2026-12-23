@@ -3,9 +3,8 @@
 # Released under the GNU v3.0 License Agreement.
 #
 
-from pyrogram.types import InlineKeyboardButton, WebAppInfo
+from pyrogram.types import InlineKeyboardButton
 
-import config
 from LakshmanMusic import app
 from LakshmanMusic.utils.font import small_caps
 from LakshmanMusic.utils.inline.buttons import styled_button
@@ -34,18 +33,6 @@ def start_panel(_):
 
 def private_panel(_, **_kwargs):
     buttons = []
-
-    mini_app_url = getattr(config, "MINI_APP_URL", "").strip()
-    if mini_app_url.startswith(("http://", "https://")):
-        buttons.append(
-            [
-                styled_button(
-                    text=f"🎧 {small_caps('mini app · stream music')}",
-                    style="success",
-                    web_app=WebAppInfo(url=mini_app_url),
-                )
-            ]
-        )
 
     buttons.extend(
         [

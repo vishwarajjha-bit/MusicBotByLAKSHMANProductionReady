@@ -41,43 +41,32 @@ def setting_markup(_):
 
 
 def format_group_features_panel(chat_title: str, state: dict) -> str:
-    """Render a clean quoted HTML overview of all 8 per-group switches for /settings."""
+    """Render a clean quoted HTML overview of per-group switches for /settings."""
     safe_title = html.escape(str(chat_title or "This Group")[:48], quote=False)
 
     def _badge(flag: bool) -> str:
         return f"✅ {small_caps('on')}" if flag else f"❌ {small_caps('off')}"
-
-    qlimit = max(0, int(state.get("queuelimit") or 0))
-    qlimit_label = f"✅ {qlimit}/{small_caps('user')}" if qlimit > 0 else f"🔓 {small_caps('off')}"
 
     return (
         f"<blockquote>"
         f"🎛 <b>{small_caps('group features & vc cards')}</b>\n"
         f"<b>• {small_caps('group')} :</b> <code>{safe_title}</code>\n\n"
         f"<b>🎵 {small_caps('music play (/mplay)')} :</b> {_badge(bool(state.get('mplay', True)))}\n"
-        f"<b>♻️ {small_caps('duplicate play (/dplay)')} :</b> {_badge(bool(state.get('dplay', True)))}\n"
-        f"<b>📊 {small_caps('queue limit (/queuelimit)')} :</b> {qlimit_label}\n"
         f"<b>🗳 {small_caps('vote-skip (/voteskip)')} :</b> {_badge(bool(state.get('voteskip', True)))}\n"
         f"<b>🎙 {small_caps('vc start/end card (/vccard)')} :</b> {_badge(bool(state.get('vccard', False)))}\n"
         f"<b>🪪 {small_caps('vc joining card (/joiningcard)')} :</b> {_badge(bool(state.get('joiningcard', False)))}\n"
-        f"<b>📢 {small_caps('vc invite card (/invite)')} :</b> {_badge(bool(state.get('invite', True)))}\n"
-        f"<b>🏆 {small_caps('weekly wrapped auto')} :</b> {_badge(bool(state.get('wrapped', True)))}\n\n"
-        f"<i>{small_caps('tap any switch below to toggle. music play requires canchangeinfo right.')}</i>"
+        f"<b>📢 {small_caps('vc invite card (/invite)')} :</b> {_badge(bool(state.get('invite', False)))}\n\n"
+        f"<i>{small_caps('all vc cards are off by default. tap any switch below to toggle.')}</i>"
         f"</blockquote>"
     )
 
 
 def group_features_markup(_, state: dict):
     mplay_on = bool(state.get("mplay", True))
-    dplay_on = bool(state.get("dplay", True))
-    qlimit = max(0, int(state.get("queuelimit") or 0))
     voteskip_on = bool(state.get("voteskip", True))
     vccard_on = bool(state.get("vccard", False))
     jcard_on = bool(state.get("joiningcard", False))
-    invite_on = bool(state.get("invite", True))
-    wrapped_on = bool(state.get("wrapped", True))
-
-    qlimit_text = f"📊 {small_caps('q-limit')}: {qlimit}" if qlimit > 0 else f"📊 {small_caps('q-limit')}: {small_caps('off')}"
+    invite_on = bool(state.get("invite", False))
 
     return [
         [
@@ -85,18 +74,6 @@ def group_features_markup(_, state: dict):
                 text=f"🎵 {small_caps('music')}: {'✅' if mplay_on else '❌'}",
                 style="success" if mplay_on else "danger",
                 callback_data="GF_TOGGLE|mplay",
-            ),
-            styled_button(
-                text=f"♻️ {small_caps('dplay')}: {'✅' if dplay_on else '❌'}",
-                style="success" if dplay_on else "danger",
-                callback_data="GF_TOGGLE|dplay",
-            ),
-        ],
-        [
-            styled_button(
-                text=qlimit_text,
-                style="success" if qlimit > 0 else "primary",
-                callback_data="GF_TOGGLE|queuelimit",
             ),
             styled_button(
                 text=f"🗳 {small_caps('voteskip')}: {'✅' if voteskip_on else '❌'}",
@@ -118,14 +95,9 @@ def group_features_markup(_, state: dict):
         ],
         [
             styled_button(
-                text=f"📢 {small_caps('invite')}: {'✅' if invite_on else '❌'}",
+                text=f"📢 {small_caps('invite card')}: {'✅' if invite_on else '❌'}",
                 style="success" if invite_on else "danger",
                 callback_data="GF_TOGGLE|invite",
-            ),
-            styled_button(
-                text=f"🏆 {small_caps('wrapped')}: {'✅' if wrapped_on else '❌'}",
-                style="success" if wrapped_on else "danger",
-                callback_data="GF_TOGGLE|wrapped",
             ),
         ],
         [

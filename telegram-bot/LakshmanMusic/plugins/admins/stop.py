@@ -36,12 +36,6 @@ async def stop_music(cli, message: Message, _, chat_id):
     await set_loop(chat_id, 0)
     await Lakshman.stop_stream(chat_id)
     await Lakshman.stop_stream_force(chat_id)
-    try:
-        from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-        await sync_chat_state(chat_id)
-    except Exception:
-        pass
     sent = await message.reply_text(
         _["admin_5"].format(message.from_user.mention), reply_markup=close_markup(_)
     )

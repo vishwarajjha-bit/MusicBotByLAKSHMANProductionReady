@@ -35,11 +35,7 @@ vcjoiningcarddb = mongodb.vcjoiningcard
 vccarddb = mongodb.vccard
 group_statsdb = mongodb.group_stats
 voteskip_configdb = mongodb.voteskip_config
-wrapped_configdb = mongodb.wrapped_config
 mplaydb = mongodb.mplay_config
-group_queue_configdb = mongodb.group_queue_config
-quiz_configdb = mongodb.quiz_config
-quiz_scoresdb = mongodb.quiz_scores
 
 # Shifting to memory [mongo sucks often]
 active = []
@@ -65,11 +61,7 @@ vcjoiningcard_cache: dict[int, bool] = {}
 vccard_cache: dict[int, bool] = {}
 _autoend_timeout_cache: int | None = None
 _voteskip_enabled_cache: dict[int, bool] = {}
-_group_wrapped_auto_cache: dict[int, bool] = {}
 mplay_cache: dict[int, dict] = {}
-_queuelimit_cache: dict[int, int] = {}
-_dplay_cache: dict[int, bool] = {}
-_group_quiz_enabled_cache: dict[int, bool] = {}
 
 
 _SONG_NOISE_WORDS = frozenset(
@@ -977,16 +969,48 @@ async def remove_banned_user(user_id: int):
 
 
 async def is_vc_invite_enabled(chat_id: int) -> bool:
-    cached = vcinvite_cache.get(chat_id)
+    """Default OFF in every group until an Admin enables `/invite on`."""
+    cid = int(chat_id)
+    cached = vcinvite_cache.get(cid)
     if cached is not None:
         return bool(cached)
-    doc = await vcinvitedb.find_one({"chat_id": int(chat_id)})
+    doc = await vcinvitedb.find_one({"chat_id": cid})
     if not doc:
-        vcinvite_cache[chat_id] = True
-        return True
-    enabled = bool(doc.get("enabled", True))
-    vcinvite_cache[chat_id] = enabled
+        vcinvite_cache[cid] = False
+        return False
+    enabled = bool(doc.get("enabled", False))
+    vcinvite_cache[cid] = enabled
     return enabled
+
+
+async def get_vc_invite_enabled_chats() -> list[int]:
+    chats: list[int] = []
+    async for doc in vcinvitedb.find({"enabled": True}):
+        cid = doc.get("chat_id")
+        if cid is None:
+            continue
+        try:
+            cid_int = int(cid)
+            vcinvite_cache[cid_int] = True
+            chats.append(cid_int)
+        except Exception:
+            continue
+    return chats
+
+
+async def get_vc_card_enabled_chats() -> list[int]:
+    chats: list[int] = []
+    async for doc in vccarddb.find({"enabled": True}):
+        cid = doc.get("chat_id")
+        if cid is None:
+            continue
+        try:
+            cid_int = int(cid)
+            vccard_cache[cid_int] = True
+            chats.append(cid_int)
+        except Exception:
+            continue
+    return chats
 
 
 async def vc_invite_on(chat_id: int):
@@ -1152,53 +1176,6 @@ async def set_mplay_status(
     )
     return dict(mplay_cache[cid])
 
-
-async def get_queuelimit(chat_id: int) -> int:
-    """Return per-user upcoming queue cap for a group (0 = unlimited/off)."""
-    cid = int(chat_id)
-    cached = _queuelimit_cache.get(cid)
-    if cached is not None:
-        return int(cached)
-    doc = await group_queue_configdb.find_one({"chat_id": cid})
-    limit = 0 if not doc else max(0, int(doc.get("queuelimit") or 0))
-    _queuelimit_cache[cid] = limit
-    return limit
-
-
-async def set_queuelimit(chat_id: int, limit: int) -> int:
-    cid = int(chat_id)
-    val = max(0, min(25, int(limit or 0)))
-    _queuelimit_cache[cid] = val
-    await group_queue_configdb.update_one(
-        {"chat_id": cid},
-        {"$set": {"chat_id": cid, "queuelimit": val}},
-        upsert=True,
-    )
-    return val
-
-
-async def is_dplay_enabled(chat_id: int) -> bool:
-    """Return whether duplicate song additions are allowed in this group (default: True)."""
-    cid = int(chat_id)
-    cached = _dplay_cache.get(cid)
-    if cached is not None:
-        return bool(cached)
-    doc = await group_queue_configdb.find_one({"chat_id": cid})
-    enabled = True if not doc else bool(doc.get("dplay_enabled", True))
-    _dplay_cache[cid] = enabled
-    return enabled
-
-
-async def set_dplay_enabled(chat_id: int, enabled: bool) -> bool:
-    cid = int(chat_id)
-    val = bool(enabled)
-    _dplay_cache[cid] = val
-    await group_queue_configdb.update_one(
-        {"chat_id": cid},
-        {"$set": {"chat_id": cid, "dplay_enabled": val}},
-        upsert=True,
-    )
-    return val
 
 
 async def record_group_play(
@@ -1436,359 +1413,3 @@ async def set_voteskip_enabled(chat_id: int, enabled: bool) -> bool:
         upsert=True,
     )
     return val
-
-
-async def is_group_auto_wrapped_enabled(chat_id: int) -> bool:
-    cid = int(chat_id)
-    cached = _group_wrapped_auto_cache.get(cid)
-    if cached is not None:
-        return bool(cached)
-    doc = await wrapped_configdb.find_one({"chat_id": cid})
-    enabled = True if not doc else bool(doc.get("auto_enabled", True))
-    _group_wrapped_auto_cache[cid] = enabled
-    return enabled
-
-
-async def set_group_auto_wrapped_enabled(chat_id: int, enabled: bool) -> bool:
-    cid = int(chat_id)
-    val = bool(enabled)
-    _group_wrapped_auto_cache[cid] = val
-    await wrapped_configdb.update_one(
-        {"chat_id": cid},
-        {"$set": {"chat_id": cid, "auto_enabled": val}},
-        upsert=True,
-    )
-    return val
-
-
-async def get_wrapped_schedule() -> dict:
-    doc = await wrapped_configdb.find_one({"chat_id": "global_schedule"})
-    if not doc:
-        return {
-            "enabled": True,
-            "weekday": 6,  # Sunday (0=Mon .. 6=Sun)
-            "hour_ist": 20,  # 08:30 PM IST
-            "minute_ist": 30,
-            "hour_utc": 15,
-            "auto_pin": False,
-            "last_sent_week": "",
-        }
-    if "hour_ist" in doc:
-        hour_ist = max(0, min(23, int(doc.get("hour_ist", 20))))
-        minute_ist = max(0, min(59, int(doc.get("minute_ist", 30))))
-    else:
-        legacy_utc = max(0, min(23, int(doc.get("hour_utc", 15))))
-        total_ist = (legacy_utc * 60 + 330) % 1440
-        hour_ist = total_ist // 60
-        minute_ist = total_ist % 60
-    utc_total = (hour_ist * 60 + minute_ist - 330) % 1440
-    return {
-        "enabled": bool(doc.get("enabled", True)),
-        "weekday": max(0, min(6, int(doc.get("weekday", 6)))),
-        "hour_ist": hour_ist,
-        "minute_ist": minute_ist,
-        "hour_utc": utc_total // 60,
-        "auto_pin": bool(doc.get("auto_pin", False)),
-        "last_sent_week": str(doc.get("last_sent_week") or ""),
-    }
-
-
-async def set_wrapped_schedule(
-    *,
-    enabled: bool | None = None,
-    weekday: int | None = None,
-    hour_ist: int | None = None,
-    minute_ist: int | None = None,
-    hour_utc: int | None = None,
-    auto_pin: bool | None = None,
-    last_sent_week: str | None = None,
-) -> dict:
-    current = await get_wrapped_schedule()
-    if enabled is not None:
-        current["enabled"] = bool(enabled)
-    if weekday is not None:
-        current["weekday"] = max(0, min(6, int(weekday)))
-    if hour_ist is not None:
-        current["hour_ist"] = max(0, min(23, int(hour_ist)))
-    if minute_ist is not None:
-        current["minute_ist"] = max(0, min(59, int(minute_ist)))
-    if hour_utc is not None and hour_ist is None and minute_ist is None:
-        utc_h = max(0, min(23, int(hour_utc)))
-        total_ist = (utc_h * 60 + 330) % 1440
-        current["hour_ist"] = total_ist // 60
-        current["minute_ist"] = total_ist % 60
-    utc_total = (int(current["hour_ist"]) * 60 + int(current["minute_ist"]) - 330) % 1440
-    current["hour_utc"] = utc_total // 60
-    if auto_pin is not None:
-        current["auto_pin"] = bool(auto_pin)
-    if last_sent_week is not None:
-        current["last_sent_week"] = str(last_sent_week)
-    await wrapped_configdb.update_one(
-        {"chat_id": "global_schedule"},
-        {"$set": {"chat_id": "global_schedule", **current}},
-        upsert=True,
-    )
-    return current
-
-
-async def get_groups_with_recent_stats(days: int = 7) -> list[int]:
-    import time as _time
-
-    cutoff = _time.time() - (max(1, int(days)) * 86400)
-    try:
-        ids = await group_statsdb.distinct("chat_id", {"played_at": {"$gte": cutoff}})
-        return [int(cid) for cid in ids if isinstance(cid, (int, float)) and int(cid) < 0]
-    except Exception:
-        return []
-
-
-# ---------------------------------------------------------------------------
-# Group Music Quiz & Weekly Quiz Leaderboard (Feature #7)
-# ---------------------------------------------------------------------------
-
-DEFAULT_QUIZ_SLOTS_IST = ["11:00", "15:00", "19:00", "22:00"]
-
-
-async def get_quiz_schedule() -> dict:
-    doc = await quiz_configdb.find_one({"chat_id": "global_quiz_schedule"})
-    if not doc:
-        return {
-            "enabled": True,
-            "daily_slots": list(DEFAULT_QUIZ_SLOTS_IST),
-            "last_sent_slots": {},
-            "quiz_auto_pin": False,
-            "unique_per_group": True,
-            "weekly_enabled": True,
-            "weekly_weekday": 6,  # Sunday
-            "weekly_hour_ist": 21,  # 09:00 PM IST
-            "weekly_minute_ist": 0,
-            "auto_pin": False,
-            "last_sent_week": "",
-        }
-    slots = doc.get("daily_slots")
-    if not isinstance(slots, list) or len(slots) != 4:
-        slots = list(DEFAULT_QUIZ_SLOTS_IST)
-    return {
-        "enabled": bool(doc.get("enabled", True)),
-        "daily_slots": [str(s) for s in slots[:4]],
-        "last_sent_slots": dict(doc.get("last_sent_slots") or {}),
-        "quiz_auto_pin": bool(doc.get("quiz_auto_pin", False)),
-        "unique_per_group": bool(doc.get("unique_per_group", True)),
-        "weekly_enabled": bool(doc.get("weekly_enabled", True)),
-        "weekly_weekday": max(0, min(6, int(doc.get("weekly_weekday", 6)))),
-        "weekly_hour_ist": max(0, min(23, int(doc.get("weekly_hour_ist", 21)))),
-        "weekly_minute_ist": max(0, min(59, int(doc.get("weekly_minute_ist", 0)))),
-        "auto_pin": bool(doc.get("auto_pin", False)),
-        "last_sent_week": str(doc.get("last_sent_week") or ""),
-    }
-
-
-async def set_quiz_schedule(
-    *,
-    enabled: bool | None = None,
-    daily_slots: list[str] | None = None,
-    last_sent_slots: dict | None = None,
-    quiz_auto_pin: bool | None = None,
-    unique_per_group: bool | None = None,
-    weekly_enabled: bool | None = None,
-    weekly_weekday: int | None = None,
-    weekly_hour_ist: int | None = None,
-    weekly_minute_ist: int | None = None,
-    auto_pin: bool | None = None,
-    last_sent_week: str | None = None,
-) -> dict:
-    current = await get_quiz_schedule()
-    if enabled is not None:
-        current["enabled"] = bool(enabled)
-    if daily_slots is not None and len(daily_slots) == 4:
-        current["daily_slots"] = [str(s) for s in daily_slots]
-    if last_sent_slots is not None:
-        # Keep only recent 16 slot keys so document stays tiny
-        trimmed = dict(list(last_sent_slots.items())[-16:])
-        current["last_sent_slots"] = trimmed
-    if quiz_auto_pin is not None:
-        current["quiz_auto_pin"] = bool(quiz_auto_pin)
-    if unique_per_group is not None:
-        current["unique_per_group"] = bool(unique_per_group)
-    if weekly_enabled is not None:
-        current["weekly_enabled"] = bool(weekly_enabled)
-    if weekly_weekday is not None:
-        current["weekly_weekday"] = max(0, min(6, int(weekly_weekday)))
-    if weekly_hour_ist is not None:
-        current["weekly_hour_ist"] = max(0, min(23, int(weekly_hour_ist)))
-    if weekly_minute_ist is not None:
-        current["weekly_minute_ist"] = max(0, min(59, int(weekly_minute_ist)))
-    if auto_pin is not None:
-        current["auto_pin"] = bool(auto_pin)
-    if last_sent_week is not None:
-        current["last_sent_week"] = str(last_sent_week)
-
-    await quiz_configdb.update_one(
-        {"chat_id": "global_quiz_schedule"},
-        {"$set": {"chat_id": "global_quiz_schedule", **current}},
-        upsert=True,
-    )
-    return current
-
-
-async def is_group_quiz_enabled(chat_id: int) -> bool:
-    cid = int(chat_id)
-    cached = _group_quiz_enabled_cache.get(cid)
-    if cached is not None:
-        return bool(cached)
-    doc = await quiz_configdb.find_one({"chat_id": cid})
-    enabled = True if not doc else bool(doc.get("enabled", True))
-    _group_quiz_enabled_cache[cid] = enabled
-    return enabled
-
-
-async def set_group_quiz_enabled(chat_id: int, enabled: bool) -> bool:
-    cid = int(chat_id)
-    val = bool(enabled)
-    _group_quiz_enabled_cache[cid] = val
-    await quiz_configdb.update_one(
-        {"chat_id": cid},
-        {"$set": {"chat_id": cid, "enabled": val}},
-        upsert=True,
-    )
-    return val
-
-
-async def record_quiz_answer_score(
-    chat_id: int,
-    user_id: int,
-    user_name: str,
-    is_correct: bool,
-    points: int = 2,
-) -> dict:
-    """Record one quiz answer event and return the user's updated weekly & all-time totals in this chat."""
-    import time as _time
-
-    cid = int(chat_id)
-    uid = int(user_id)
-    awarded = int(points) if is_correct else 0
-    await quiz_scoresdb.insert_one(
-        {
-            "chat_id": cid,
-            "user_id": uid,
-            "user_name": str(user_name or f"User {uid}")[:64],
-            "correct": 1 if is_correct else 0,
-            "points": awarded,
-            "answered_at": _time.time(),
-        }
-    )
-    return await get_user_quiz_stats(cid, uid, days=7)
-
-
-async def get_user_quiz_stats(chat_id: int, user_id: int, days: int | None = 7) -> dict:
-    import time as _time
-
-    match_filter: dict = {"chat_id": int(chat_id), "user_id": int(user_id)}
-    if days is not None and int(days) > 0:
-        match_filter["answered_at"] = {"$gte": _time.time() - (int(days) * 86400)}
-    pipe = [
-        {"$match": match_filter},
-        {
-            "$group": {
-                "_id": "$user_id",
-                "points": {"$sum": "$points"},
-                "correct_count": {"$sum": "$correct"},
-                "attempts": {"$sum": 1},
-            }
-        },
-    ]
-    rows = await quiz_scoresdb.aggregate(pipe).to_list(length=1)
-    if not rows:
-        return {"points": 0, "correct_count": 0, "attempts": 0}
-    r = rows[0]
-    return {
-        "points": int(r.get("points") or 0),
-        "correct_count": int(r.get("correct_count") or 0),
-        "attempts": int(r.get("attempts") or 0),
-    }
-
-
-async def get_quiz_leaderboard(
-    chat_id: int,
-    *,
-    days: int | None = 7,
-    limit: int = 10,
-) -> tuple[list[dict], dict]:
-    """Return `(leaders, summary)` for a group's Music Quiz leaderboard."""
-    import time as _time
-
-    match_filter: dict = {"chat_id": int(chat_id), "user_id": {"$gt": 0}}
-    if days is not None and int(days) > 0:
-        match_filter["answered_at"] = {"$gte": _time.time() - (int(days) * 86400)}
-
-    leaders_pipe = [
-        {"$match": match_filter},
-        {
-            "$group": {
-                "_id": "$user_id",
-                "name": {"$last": "$user_name"},
-                "points": {"$sum": "$points"},
-                "correct_count": {"$sum": "$correct"},
-                "attempts": {"$sum": 1},
-            }
-        },
-        {"$sort": {"points": -1, "correct_count": -1, "attempts": 1}},
-        {"$limit": int(limit)},
-    ]
-    summary_pipe = [
-        {"$match": match_filter},
-        {
-            "$group": {
-                "_id": None,
-                "total_answers": {"$sum": 1},
-                "total_correct": {"$sum": "$correct"},
-                "total_points": {"$sum": "$points"},
-                "players": {"$addToSet": "$user_id"},
-            }
-        },
-    ]
-
-    leader_rows = await quiz_scoresdb.aggregate(leaders_pipe).to_list(length=int(limit))
-    summary_rows = await quiz_scoresdb.aggregate(summary_pipe).to_list(length=1)
-
-    leaders = [
-        {
-            "user_id": int(r.get("_id") or 0),
-            "name": str(r.get("name") or f"User {r.get('_id')}"),
-            "points": int(r.get("points") or 0),
-            "correct_count": int(r.get("correct_count") or 0),
-            "attempts": int(r.get("attempts") or 0),
-        }
-        for r in leader_rows
-        if int(r.get("_id") or 0) > 0
-    ]
-
-    if summary_rows:
-        s = summary_rows[0]
-        summary = {
-            "total_answers": int(s.get("total_answers") or 0),
-            "total_correct": int(s.get("total_correct") or 0),
-            "total_points": int(s.get("total_points") or 0),
-            "unique_players": len(s.get("players") or []),
-        }
-    else:
-        summary = {
-            "total_answers": 0,
-            "total_correct": 0,
-            "total_points": 0,
-            "unique_players": 0,
-        }
-    return leaders, summary
-
-
-async def get_groups_with_quiz_activity(days: int = 7) -> list[int]:
-    import time as _time
-
-    cutoff = _time.time() - (max(1, int(days)) * 86400)
-    try:
-        ids = await quiz_scoresdb.distinct("chat_id", {"answered_at": {"$gte": cutoff}})
-        return [int(cid) for cid in ids if isinstance(cid, (int, float)) and int(cid) < 0]
-    except Exception:
-        return []
-
-

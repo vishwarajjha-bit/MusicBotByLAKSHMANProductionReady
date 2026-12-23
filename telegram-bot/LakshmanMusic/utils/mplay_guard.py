@@ -244,12 +244,6 @@ async def enforce_mplay_off_stop(chat_id: int) -> list[int]:
             await Lakshman.stop_stream_force(target_cid)
         except Exception:
             pass
-        try:
-            from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-            await sync_chat_state(target_cid)
-        except Exception:
-            pass
 
     return targets
 

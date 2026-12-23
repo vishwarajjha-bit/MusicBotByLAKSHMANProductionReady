@@ -307,7 +307,7 @@ def _cache_set(key: str, val: Dict[str, str]) -> None:
 
 
 async def _fetch_from_watch_and_oembed(vidid: str) -> Dict[str, Any]:
-    from LakshmanMusic.platforms.race_downloader import _get_shared_http_client
+    from LakshmanMusic.platforms.api_downloader import _get_shared_http_client
 
     client = _get_shared_http_client()
     watch_url = f"https://www.youtube.com/watch?v={vidid}"
@@ -353,7 +353,7 @@ async def _fetch_from_watch_and_oembed(vidid: str) -> Dict[str, Any]:
 
 async def _fetch_from_api_details(watch_url: str) -> Dict[str, Any]:
     try:
-        from LakshmanMusic.platforms.race_downloader import race_api_json
+        from LakshmanMusic.platforms.api_downloader import race_api_json
 
         data = await race_api_json("/details", {"link": watch_url}, timeout_sec=5.0)
         if isinstance(data, dict) and data.get("title"):

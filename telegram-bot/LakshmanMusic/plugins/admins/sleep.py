@@ -139,15 +139,6 @@ async def _sleep_countdown_worker(chat_id: int, seconds: int, notify_chat_id: in
         pass
 
 
-def _sync_sleep_state_async(chat_id: int) -> None:
-    try:
-        from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-        asyncio.create_task(sync_chat_state(chat_id))
-    except Exception:
-        pass
-
-
 def _activate_sleep_timer(
     chat_id: int,
     notify_chat_id: int,
@@ -157,7 +148,6 @@ def _activate_sleep_timer(
 ) -> str:
     if spec_mode == "off":
         was_active = sleep_timer_manager.cancel(chat_id)
-        _sync_sleep_state_async(chat_id)
         if was_active:
             return (
                 f"🛑 <b>{small_caps('sleep timer cancelled')}</b>\n\n"
@@ -172,7 +162,6 @@ def _activate_sleep_timer(
             set_by=actor_mention,
             notify_chat_id=notify_chat_id,
         )
-        _sync_sleep_state_async(chat_id)
         songs = int(entry["remaining_songs"])
         unit = small_caps("song") if songs == 1 else small_caps("songs")
         return (
@@ -191,7 +180,6 @@ def _activate_sleep_timer(
     dur = int(entry["duration_sec"])
     task = asyncio.create_task(_sleep_countdown_worker(chat_id, dur, notify_chat_id))
     sleep_timer_manager.attach_task(chat_id, task)
-    _sync_sleep_state_async(chat_id)
     return (
         f"🌙 <b>{small_caps('sleep timer set')}</b>\n\n"
         f"• <b>{small_caps('mode')} :</b> {small_caps('stop after')} <b>{format_seconds_short(dur)}</b>\n"

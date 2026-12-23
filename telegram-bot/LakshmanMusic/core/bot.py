@@ -10,7 +10,6 @@ import sys
 
 from pyrogram import Client, errors
 from pyrogram.enums import ChatMemberStatus, ParseMode
-from pyrogram.types import MenuButtonWebApp, WebAppInfo
 
 import config
 
@@ -40,18 +39,6 @@ class Lakshman(Client):
         self.name = self.me.first_name + " " + (self.me.last_name or "")
         self.username = self.me.username
         self.mention = self.me.mention
-
-        mini_app_url = getattr(config, "MINI_APP_URL", "").strip()
-        if mini_app_url.startswith("https://"):
-            try:
-                await self.set_chat_menu_button(
-                    menu_button=MenuButtonWebApp(
-                        text="🎧 Mini App",
-                        web_app=WebAppInfo(url=mini_app_url),
-                    )
-                )
-            except Exception as exc:
-                LOGGER(__name__).warning(f"MenuButtonWebApp setup skipped: {exc}")
 
         try:
             from LakshmanMusic.utils.bot_commands import register_bot_commands

@@ -1,16 +1,13 @@
 #
-# Copyright (C) 2021-2022 by LakshmanMusic, < https://github.com/LakshmanMusic >.
-# This file is part of < https://github.com/LakshmanMusic/LakshmanMusic > project,
-# and is released under the "GNU v3.0 License Agreement".
-# Please see < https://github.com/LakshmanMusic/LakshmanMusic/blob/master/LICENSE >
+# Copyright (C) 2024-2026 by LakshmanMusic.
+# Released under the GNU v3.0 License Agreement.
 #
-# All rights reserved.
 
 import hashlib
 import os
 
-from LakshmanMusic.platforms.AllSupport import all_support
-from LakshmanMusic.platforms.race_downloader import race_download_media
+from LakshmanMusic.platforms.api_downloader import race_download_media
+from LakshmanMusic.platforms.music_resolver import music_resolver
 from LakshmanMusic.utils.formatters import time_to_seconds
 
 
@@ -20,7 +17,7 @@ class SoundAPI:
 
     async def download(self, url):
         try:
-            details, _vidid = await all_support.track(url)
+            details, _vidid = await music_resolver.track(url)
         except Exception:
             return False
         if not details:

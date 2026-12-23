@@ -70,37 +70,13 @@ def _slider_text(played, dur) -> str:
     return f"⏱ {left_label} {bar} {right_label}"
 
 
-def _vc_miniapp_url(chat_id: int | str) -> str:
-    short_name = getattr(config, "MINI_APP_SHORT_NAME", "").strip()
-    if short_name:
-        return f"https://t.me/{app.username}/{short_name}?startapp=vc_{chat_id}"
-    return f"https://t.me/{app.username}?startapp=vc_{chat_id}"
-
-
-def _vc_miniapp_search_url(chat_id: int | str) -> str:
-    short_name = getattr(config, "MINI_APP_SHORT_NAME", "").strip()
-    if short_name:
-        return f"https://t.me/{app.username}/{short_name}?startapp=vcsearch_{chat_id}"
-    return f"https://t.me/{app.username}?startapp=vcsearch_{chat_id}"
-
-
-def _advanced_control_row(chat_id: int | str):
-    return [
-        styled_button(
-            text=f"🎛️ {small_caps('advanced music control')}",
-            style="primary",
-            url=_vc_miniapp_url(chat_id),
-        )
-    ]
-
-
 def failed_fetch_markup(_, chat_id: int | str):
     return [
         [
             styled_button(
-                text=f"🔍 {small_caps('search on mini app')}",
+                text=f"🔄 {small_caps('search again')}",
                 style="primary",
-                url=_vc_miniapp_search_url(chat_id),
+                callback_data=f"SearchAgain|{chat_id}",
             )
         ]
     ]
@@ -154,21 +130,15 @@ def stream_markup_timer(_, chat_id, played, dur):
         ],
         [
             styled_button(
-                text=f"❤️ {small_caps('save')}",
-                style="success",
-                callback_data=f"NPSave|{chat_id}",
-            ),
-            styled_button(
                 text=f"📝 {small_caps('lyrics')}",
                 style="primary",
                 callback_data=f"NPLyrics|{chat_id}",
             ),
+            _autoplay_button(chat_id),
         ],
         [
-            _autoplay_button(chat_id),
             styled_button(text="✖ ᴄʟᴏsᴇ", style="danger", callback_data="close"),
         ],
-        _advanced_control_row(chat_id),
     ]
     return buttons
 
@@ -184,21 +154,15 @@ def stream_markup(_, chat_id):
         ],
         [
             styled_button(
-                text=f"❤️ {small_caps('save')}",
-                style="success",
-                callback_data=f"NPSave|{chat_id}",
-            ),
-            styled_button(
                 text=f"📝 {small_caps('lyrics')}",
                 style="primary",
                 callback_data=f"NPLyrics|{chat_id}",
             ),
+            _autoplay_button(chat_id),
         ],
         [
-            _autoplay_button(chat_id),
             styled_button(text=_["CLOSE_BUTTON"], style="danger", callback_data="close"),
         ],
-        _advanced_control_row(chat_id),
     ]
     return buttons
 

@@ -1,40 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Amazon AWS EC2 (Ubuntu 22.04 / 24.04) Automated Bootstrap for Ondine Mini App + LakshmanMusic Bot
-echo "==> Updating apt packages and installing system dependencies (ffmpeg, python3, git, nginx)..."
+# Amazon AWS EC2 (Ubuntu 22.04 / 24.04) Bootstrap for Standalone LakshmanMusic Bot
+echo "==> Updating apt packages and installing system dependencies..."
 sudo apt-get update -y
-sudo apt-get install -y python3 python3-venv python3-pip ffmpeg git curl nginx unzip
+sudo apt-get install -y \
+  python3 \
+  python3-venv \
+  python3-pip \
+  ffmpeg \
+  fonts-noto-core \
+  fonts-dejavu-core \
+  git \
+  curl \
+  unzip
 
-echo "==> Installing Node.js 22 LTS..."
-if ! command -v node >/dev/null 2>&1 || [ "$(node -v | cut -d. -f1 | tr -d v)" -lt 20 ]; then
-  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-  sudo apt-get install -y nodejs
-fi
+BOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-echo "==> Installing uv (fast Python dependency manager)..."
-if ! command -v uv >/dev/null 2>&1; then
-  curl -LsSf https://astral.sh/uv/install.sh | sh
-  export PATH="$HOME/.local/bin:$PATH"
-fi
-
-APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-BOT_DIR="$APP_ROOT/telegram-bot"
-
-echo "==> Installing Ondine Web + Mini App Backend dependencies in $APP_ROOT..."
-cd "$APP_ROOT"
-npm install --legacy-peer-deps
-npm run build
-
-echo "==> Setting up Python virtual environment for LakshmanMusic Bot in $BOT_DIR..."
+echo "==> Setting up Python virtual environment in $BOT_DIR..."
 cd "$BOT_DIR"
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install . --upgrade
 
+if [ ! -f "$BOT_DIR/.env" ] && [ -f "$BOT_DIR/sample.env" ]; then
+  cp "$BOT_DIR/sample.env" "$BOT_DIR/.env"
+  echo "==> Created .env from sample.env. Please fill in your credentials before starting!"
+fi
+
 echo "==> Setup complete!"
 echo "Next steps:"
-echo "  1. Copy .env.example -> .env in $APP_ROOT and fill BOT_TOKEN, API_URL, API_KEY, BOT_BRIDGE_SECRET."
-echo "  2. Copy sample.env -> .env in $BOT_DIR and fill API_ID, API_HASH, BOT_TOKEN, LOGGER_ID, MONGO_DB_URI, STRING_SESSION, API_URL, API_KEY, MINI_APP_URL, MINI_APP_SERVER_URL, BOT_BRIDGE_SECRET."
-echo "  3. Start both services via systemd (see deploy/ondine-miniapp.service & deploy/ondine-bot.service) or tmux."
+echo "  1. Edit $BOT_DIR/.env and fill API_ID, API_HASH, BOT_TOKEN, LOGGER_ID, OWNER_ID, MONGO_DB_URI, STRING_SESSION, API_URL, API_KEY."
+echo "  2. Test once: $BOT_DIR/.venv/bin/python -m LakshmanMusic"
+echo "  3. Install systemd service: sudo cp $BOT_DIR/deploy/ondine-bot.service /etc/systemd/system/lakshman-bot.service && sudo systemctl daemon-reload && sudo systemctl enable --now lakshman-bot"

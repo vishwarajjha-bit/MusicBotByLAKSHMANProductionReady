@@ -43,8 +43,10 @@ async def init():
     except:
         pass
     from LakshmanMusic.utils.owner_links import load_owner_links
+    from LakshmanMusic.utils.runtime_api_config import load_runtime_api_config
     from LakshmanMusic.utils.start_intro import load_start_intro
 
+    await load_runtime_api_config()
     await load_owner_links()
     await load_start_intro()
     await app.start()
@@ -63,22 +65,20 @@ async def init():
     except:
         pass
     await Lakshman.decorators()
-    from LakshmanMusic.utils.miniapp_bridge import miniapp_command_worker
-    from LakshmanMusic.plugins.tools.group_stats import weekly_auto_wrapped_loop
-    from LakshmanMusic.plugins.tools.music_quiz import group_music_quiz_scheduler_loop
+    from LakshmanMusic.plugins.misc.join_request_dm import ensure_welcome_worker_started
     from LakshmanMusic.plugins.misc.vc_joining_card import (
-        ensure_vc_joining_card_watcher_started,
+        sync_vc_joining_card_watcher_state,
     )
-
     from LakshmanMusic.utils.download_manager import periodic_temp_cleanup_loop
 
-    asyncio.create_task(miniapp_command_worker())
-    asyncio.create_task(weekly_auto_wrapped_loop())
-    asyncio.create_task(group_music_quiz_scheduler_loop())
     asyncio.create_task(periodic_temp_cleanup_loop())
-    ensure_vc_joining_card_watcher_started()
+    ensure_welcome_worker_started()
+    try:
+        await sync_vc_joining_card_watcher_state()
+    except Exception:
+        pass
     LOGGER("LakshmanMusic").info(
-        "Bot started successfully with Mini App Bridge, Weekly Wrapped, Music Quiz Scheduler & Auto Temp Cleanup."
+        "Bot started successfully (Rich UI, Live API Switcher, Join-Request Auto-DM, Lazy VC Watchers & Temp Cleanup)."
     )
     await idle()
     await app.stop()

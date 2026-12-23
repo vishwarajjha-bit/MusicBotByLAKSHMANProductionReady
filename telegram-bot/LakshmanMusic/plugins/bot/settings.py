@@ -26,10 +26,7 @@ from LakshmanMusic.utils.database import (
     get_authuser_names,
     get_playmode,
     get_playtype,
-    get_queuelimit,
     get_upvote_count,
-    is_dplay_enabled,
-    is_group_auto_wrapped_enabled,
     is_mplay_enabled,
     is_nonadmin_chat,
     is_skipmode,
@@ -38,12 +35,9 @@ from LakshmanMusic.utils.database import (
     is_vc_joining_card_enabled,
     is_voteskip_enabled,
     remove_nonadmin_chat,
-    set_dplay_enabled,
-    set_group_auto_wrapped_enabled,
     set_mplay_status,
     set_playmode,
     set_playtype,
-    set_queuelimit,
     set_upvotes,
     set_voteskip_enabled,
     skip_off,
@@ -58,7 +52,6 @@ from LakshmanMusic.utils.database import (
 from LakshmanMusic.utils.decorators.admins import ActualAdminCB
 from LakshmanMusic.utils.decorators.language import language, languageCB
 from LakshmanMusic.utils.font import small_caps
-from LakshmanMusic.utils.group_controls import cycle_queuelimit_value
 from LakshmanMusic.utils.inline.settings import (
     auth_users_markup,
     format_group_features_panel,
@@ -492,13 +485,10 @@ async def vote_change(client, CallbackQuery, _):
 async def _load_group_features_state(chat_id: int) -> dict:
     return {
         "mplay": await is_mplay_enabled(chat_id),
-        "dplay": await is_dplay_enabled(chat_id),
-        "queuelimit": await get_queuelimit(chat_id),
         "voteskip": await is_voteskip_enabled(chat_id),
         "vccard": await is_vc_card_enabled(chat_id),
         "joiningcard": await is_vc_joining_card_enabled(chat_id),
         "invite": await is_vc_invite_enabled(chat_id),
-        "wrapped": await is_group_auto_wrapped_enabled(chat_id),
     }
 
 
@@ -525,7 +515,7 @@ async def group_features_panel_cb(client, CallbackQuery: CallbackQuery, _):
 
 @app.on_callback_query(
     filters.regex(
-        r"^GF_TOGGLE\|(mplay|dplay|queuelimit|voteskip|vccard|joiningcard|invite|wrapped)$"
+        r"^GF_TOGGLE\|(mplay|voteskip|vccard|joiningcard|invite)$"
     )
     & ~BANNED_USERS
 )
@@ -577,24 +567,7 @@ async def group_features_toggle_cb(client, CallbackQuery: CallbackQuery, _):
                 show_alert=True,
             )
 
-        if key == "dplay":
-            cur = await is_dplay_enabled(chat_id)
-            new_val = await set_dplay_enabled(chat_id, not cur)
-            toast = (
-                small_caps("duplicate songs allowed!")
-                if new_val
-                else small_caps("duplicate songs blocked!")
-            )
-        elif key == "queuelimit":
-            cur = await get_queuelimit(chat_id)
-            nxt = cycle_queuelimit_value(cur)
-            saved = await set_queuelimit(chat_id, nxt)
-            toast = (
-                small_caps("queue limit disabled (unlimited).")
-                if saved == 0
-                else small_caps(f"queue limit set to {saved}/user.")
-            )
-        elif key == "voteskip":
+        if key == "voteskip":
             cur = await is_voteskip_enabled(chat_id)
             new_val = await set_voteskip_enabled(chat_id, not cur)
             toast = (
@@ -611,6 +584,10 @@ async def group_features_toggle_cb(client, CallbackQuery: CallbackQuery, _):
                 await vc_card_on(chat_id)
                 toast = small_caps("vc start/end card turned on!")
         elif key == "joiningcard":
+            from LakshmanMusic.plugins.misc.vc_joining_card import (
+                sync_vc_joining_card_watcher_state,
+            )
+
             cur = await is_vc_joining_card_enabled(chat_id)
             if cur:
                 await vc_joining_card_off(chat_id)
@@ -618,7 +595,11 @@ async def group_features_toggle_cb(client, CallbackQuery: CallbackQuery, _):
             else:
                 await vc_joining_card_on(chat_id)
                 toast = small_caps("vc joining card turned on!")
-        elif key == "invite":
+            try:
+                await sync_vc_joining_card_watcher_state()
+            except Exception:
+                pass
+        else:  # invite
             cur = await is_vc_invite_enabled(chat_id)
             if cur:
                 await vc_invite_off(chat_id)
@@ -626,14 +607,6 @@ async def group_features_toggle_cb(client, CallbackQuery: CallbackQuery, _):
             else:
                 await vc_invite_on(chat_id)
                 toast = small_caps("vc invite card turned on!")
-        else:  # wrapped
-            cur = await is_group_auto_wrapped_enabled(chat_id)
-            new_val = await set_group_auto_wrapped_enabled(chat_id, not cur)
-            toast = (
-                small_caps("weekly auto wrapped enabled!")
-                if new_val
-                else small_caps("weekly auto wrapped disabled!")
-            )
 
     try:
         await CallbackQuery.answer(toast)

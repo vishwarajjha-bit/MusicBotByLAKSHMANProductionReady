@@ -76,25 +76,6 @@ async def put_queue(
         vc_session_tracker.record_song(target_stats_chat)
     except Exception:
         pass
-    if record_recents:
-        try:
-            from LakshmanMusic.utils.playlists_sync import record_vc_song_request
-
-            asyncio.create_task(
-                record_vc_song_request(
-                    chat_id=target_stats_chat,
-                    user_id=int(user_id) if user_id else None,
-                    track={
-                        "vidid": str(vidid or ""),
-                        "title": str(title or ""),
-                        "artist": f"Requested by {user or 'Member'}",
-                        "duration": max(0, int(duration_in_seconds or 0)),
-                        "streamType": str(stream or "audio"),
-                    },
-                )
-            )
-        except Exception:
-            pass
 
 
 async def put_queue_index(

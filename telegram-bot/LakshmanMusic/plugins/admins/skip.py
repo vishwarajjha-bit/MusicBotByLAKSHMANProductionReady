@@ -27,12 +27,6 @@ from config import BANNED_USERS
 
 def _schedule_miniapp_sync(chat_id: int) -> None:
     try:
-        from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-        asyncio.create_task(sync_chat_state(chat_id))
-    except Exception:
-        pass
-    try:
         from LakshmanMusic.utils.autoplay_prefetch import schedule_next_preload
 
         schedule_next_preload(chat_id)

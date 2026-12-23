@@ -62,15 +62,15 @@ API_HASH = getenv("API_HASH")
 # Get your token from @BotFather on Telegram.
 BOT_TOKEN = getenv("BOT_TOKEN")
 
-# Single Music API configuration (strictly from .env — zero hardcoded URLs or keys)
+# Default Single Music API configuration (strictly from .env — can be overridden live via /admin)
 API_URL = getenv("API_URL", "").strip().rstrip("/")
 API_KEY = getenv("API_KEY", "").strip()
 
-# Ondine Mini App & Group VC Remote Bridge configuration
-MINI_APP_URL = getenv("MINI_APP_URL", "").strip()
-MINI_APP_SHORT_NAME = getenv("MINI_APP_SHORT_NAME", "").strip()
-MINI_APP_SERVER_URL = getenv("MINI_APP_SERVER_URL", MINI_APP_URL).strip().rstrip("/")
-BOT_BRIDGE_SECRET = getenv("BOT_BRIDGE_SECRET", "").strip()
+# Optional Bot API 10.4 rich custom emojis (enable when owner has Telegram Premium)
+RICH_CUSTOM_EMOJIS = getenv("RICH_CUSTOM_EMOJIS", "false").strip().lower() in ("1", "true", "yes", "on")
+
+# Optional Join-Request Auto-DM NSFW avatar guard (lazy-loads NudeNet ONNX only if enabled)
+AUTO_DM_NSFW_GUARD = getenv("AUTO_DM_NSFW_GUARD", "false").strip().lower() in ("1", "true", "yes", "on")
 
 # Get your mongo url from cloud.mongodb.com
 MONGO_DB_URI = getenv("MONGO_DB_URI", None)

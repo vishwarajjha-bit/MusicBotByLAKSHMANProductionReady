@@ -34,26 +34,13 @@ async def resume_com(cli, message: Message, _, chat_id):
         reply_markup=close_markup(_),
     )
     schedule_ephemeral_delete(sent)
-    try:
-        from LakshmanMusic.utils.miniapp_bridge import (
-            ensure_now_playing_controls,
-            sync_chat_state,
-        )
-
-        await ensure_now_playing_controls(chat_id, force_repost=True)
-        await sync_chat_state(chat_id)
-    except Exception:
-        pass
 
 
 @app.on_message(filters.command(["replay", "creplay"]) & filters.group & ~BANNED_USERS)
 @AdminRightsCheck
 async def replay_com(cli, message: Message, _, chat_id):
-    from LakshmanMusic.utils.miniapp_bridge import (
-        _resolve_playable_source,
-        ensure_now_playing_controls,
-        sync_chat_state,
-    )
+    import os
+    from LakshmanMusic import YouTube
     from LakshmanMusic.utils.stream.stream import get_chat_stream_lock
 
     async with get_chat_stream_lock(chat_id):
@@ -63,12 +50,35 @@ async def replay_com(cli, message: Message, _, chat_id):
             schedule_ephemeral_delete(sent)
             return
         head = check[0]
-        queued = await _resolve_playable_source(head, prefer_original=True)
+        raw_file = str(head.get("file") or "")
+        queued = raw_file if (raw_file and (os.path.exists(raw_file) or raw_file.startswith(("http://", "https://")))) else None
+        status = True if str(head.get("streamtype")) == "video" else None
+        if not queued:
+            vidid = str(head.get("vidid") or "")
+            if vidid and vidid not in ("telegram", "soundcloud", "live"):
+                try:
+                    if "live_" in raw_file:
+                        n, link = await YouTube.video(vidid, True)
+                        queued = link if n else None
+                    elif "index_" in raw_file:
+                        queued = vidid
+                    else:
+                        queued, _direct = await YouTube.download(
+                            vidid,
+                            message,
+                            videoid=True,
+                            video=status,
+                        )
+                        if queued and not _direct:
+                            head["stream_url"] = queued
+                        elif queued:
+                            head["file"] = queued
+                except Exception:
+                    queued = None
         if not queued:
             sent = await message.reply_text(_["call_6"])
             schedule_ephemeral_delete(sent)
             return
-        status = True if str(head.get("streamtype")) == "video" else None
         head["played"] = 0
         exis = head.get("old_dur")
         if exis:
@@ -89,8 +99,3 @@ async def replay_com(cli, message: Message, _, chat_id):
             reply_markup=close_markup(_),
         )
         schedule_ephemeral_delete(sent)
-        await ensure_now_playing_controls(chat_id, force_repost=True)
-        try:
-            await sync_chat_state(chat_id)
-        except Exception:
-            pass

@@ -141,66 +141,6 @@ async def start_pm(client, message: Message, _):
             return await message.reply_text(
                 "<blockquote>📝 <b>Lʏʀɪᴄs ʟɪɴᴋ ᴇxᴘɪʀᴇᴅ.</b>\nTᴀᴘ <b>📝 Lʏʀɪᴄs</b> ᴏɴ ᴛʜᴇ ɢʀᴏᴜᴘ Nᴏᴡ Pʟᴀʏɪɴɢ ᴄᴀʀᴅ ᴀɢᴀɪɴ — ɴᴏᴡ ᴛʜᴀᴛ ʏᴏᴜ'ᴠᴇ sᴛᴀʀᴛᴇᴅ ᴛʜᴇ ʙᴏᴛ, ɪᴛ ᴡɪʟʟ ᴀʀʀɪᴠᴇ ɪɴsᴛᴀɴᴛʟʏ ɪɴ ʏᴏᴜʀ DM!</blockquote>"
             )
-        if name.startswith("pl_"):
-            from pyrogram.types import WebAppInfo
-            from LakshmanMusic.utils.playlists_sync import (
-                build_playlist_miniapp_url,
-                build_playlist_share_link,
-                format_playlist_card_html,
-                resolve_shared_playlist,
-            )
-
-            shared = await resolve_shared_playlist(name)
-            if not shared or not shared.get("tracks"):
-                return await message.reply_text(
-                    "<blockquote>❌ <b>Sʜᴀʀᴇᴅ ᴘʟᴀʏʟɪsᴛ ɴᴏᴛ ғᴏᴜɴᴅ.</b></blockquote>"
-                )
-            sid = str(shared.get("id") or name[3:])
-            share_urls = build_playlist_share_link(
-                sid,
-                getattr(app, "username", "") or "",
-            )
-            miniapp_url = build_playlist_miniapp_url(
-                sid,
-                bot_username=getattr(app, "username", "") or "",
-                mini_app_short_name=str(getattr(config, "MINI_APP_SHORT_NAME", "") or ""),
-                mini_app_url=str(getattr(config, "MINI_APP_URL", "") or ""),
-                for_webapp_button=True,
-            )
-            card = format_playlist_card_html(
-                str(shared.get("name") or "Shared Playlist"),
-                f"Shared by {shared.get('ownerName') or 'Ondine Listener'}",
-                shared.get("tracks") or [],
-                share_link=share_urls["telegramLink"],
-                max_items=15,
-            )
-            rows = []
-            if miniapp_url:
-                if str(getattr(config, "MINI_APP_URL", "") or "").startswith(("https://", "http://")):
-                    rows.append(
-                        [
-                            InlineKeyboardButton(
-                                text="🎧 Pʟᴀʏ ɪɴ Mɪɴɪ Aᴘᴘ (Pᴇʀsᴏɴᴀʟ)",
-                                web_app=WebAppInfo(url=miniapp_url),
-                            )
-                        ]
-                    )
-                else:
-                    rows.append(
-                        [
-                            styled_button(
-                                text="🎧 Pʟᴀʏ ɪɴ Mɪɴɪ Aᴘᴘ (Pᴇʀsᴏɴᴀʟ)",
-                                url=miniapp_url,
-                                style="success",
-                            )
-                        ]
-                    )
-            rows.append([styled_button(text=_["CLOSE_BUTTON"], callback_data="close", style="danger")])
-            return await message.reply_text(
-                card,
-                reply_markup=InlineKeyboardMarkup(rows),
-                disable_web_page_preview=True,
-            )
         if name[0:4] == "help":
             keyboard = help_pannel(_)
             return await _reply_photo_safe(
@@ -367,18 +307,30 @@ async def start_pm(client, message: Message, _):
                         pass
                 return
 
+    from LakshmanMusic.utils.rich_ui import send_rich_panel
     from LakshmanMusic.utils.start_intro import play_start_intro
 
     await play_start_intro(message)
 
     out = private_panel(_)
-    await _reply_photo_safe(
-        message,
-        photo=config.START_IMG_URL,
-        effect_id=random.choice(EFFECT_ID),
-        caption=_["start_2"].format(_safe_mention(user), app.mention),
-        reply_markup=InlineKeyboardMarkup(out),
+    caption = _["start_2"].format(_safe_mention(user), app.mention)
+    res = await send_rich_panel(
+        message.chat.id,
+        title=None,
+        body_html=caption,
+        buttons=out,
+        photo_url=config.START_IMG_URL,
+        typing_effect=True,
+        fallback_client=client,
     )
+    if not res.get("ok"):
+        await _reply_photo_safe(
+            message,
+            photo=config.START_IMG_URL,
+            effect_id=random.choice(EFFECT_ID),
+            caption=caption,
+            reply_markup=InlineKeyboardMarkup(out),
+        )
     try:
         if await is_on_off(2) and user:
             return await app.send_message(

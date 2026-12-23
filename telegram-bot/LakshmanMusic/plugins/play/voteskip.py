@@ -138,8 +138,6 @@ async def _perform_community_skip_locked(chat_id: int, notify_chat_id: int) -> s
         head["dur"] = head["old_dur"]
         head["seconds"] = head.get("old_second", head.get("seconds", 0))
         head["speed_path"] = None
-        head["fx_path"] = None
-        head["fx_mode"] = "normal"
         head["speed"] = 1.0
 
     playable_source = queued
@@ -202,12 +200,6 @@ async def _perform_community_skip_locked(chat_id: int, notify_chat_id: int) -> s
         db[chat_id][0]["mystic"] = run
         db[chat_id][0]["markup"] = "stream"
 
-    try:
-        from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-        asyncio.create_task(sync_chat_state(chat_id))
-    except Exception:
-        pass
     try:
         from LakshmanMusic.utils.autoplay_prefetch import schedule_next_preload
 

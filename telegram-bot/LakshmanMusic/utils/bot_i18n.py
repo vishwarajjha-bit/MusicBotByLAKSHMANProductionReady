@@ -615,21 +615,10 @@ _EXTENDED_STRINGS: Dict[str, Dict[str, str]] = {
 
 
 def _load_localized_help() -> Dict[str, Dict[str, str]]:
-    try:
-        from LakshmanMusic.utils.bot_i18n_help import LOCALIZED_HELP_PAGES
-
-        return LOCALIZED_HELP_PAGES
-    except Exception:
-        sibling = Path(__file__).resolve().with_name("bot_i18n_help.py")
-        spec = importlib.util.spec_from_file_location("_bot_i18n_help_local", sibling)
-        if spec and spec.loader:
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            return getattr(mod, "LOCALIZED_HELP_PAGES", {})
-        return {}
+    return {}
 
 
-_LOCALIZED_HELP: Dict[str, Dict[str, str]] = _load_localized_help()
+_LOCALIZED_HELP: Dict[str, Dict[str, str]] = {}
 
 
 def resolve_lang_code(lang_or_name: str | None) -> str:
@@ -658,19 +647,12 @@ def t(lang: str | None, key: str, **kwargs) -> str:
 
 
 def get_help_menu_labels(lang_or_name: str | None) -> Dict[str, str]:
-    """Return localized Help menu labels (FX, Wrapped, Mini App, Full Guide) for all 14 languages."""
+    """Return localized Help menu labels for the standalone bot."""
     code = resolve_lang_code(lang_or_name)
     return {
-        "fx": t(code, "help_btn_fx"),
-        "wrapped": t(code, "help_btn_wrapped"),
-        "miniapp": t(code, "help_btn_miniapp"),
         "guide": t(code, "guide_btn"),
     }
 
 
 def get_localized_help_page(lang: str | None, cb_key: str, default_text: str) -> str:
-    code = resolve_lang_code(lang)
-    pages = _LOCALIZED_HELP.get(code)
-    if pages and cb_key in pages:
-        return pages[cb_key]
     return default_text

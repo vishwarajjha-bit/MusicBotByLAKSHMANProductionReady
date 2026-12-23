@@ -19,17 +19,12 @@ from LakshmanMusic.misc import db
 from LakshmanMusic.utils.database import (
     add_active_chat,
     add_active_video_chat,
-    get_queuelimit,
     is_active_chat,
-    is_dplay_enabled,
     music_on,
     record_played_track,
     remove_active_video_chat,
 )
 from LakshmanMusic.utils.group_controls import (
-    check_queue_admission,
-    format_duplicate_blocked_notice,
-    format_queuelimit_notice,
     schedule_ephemeral_delete,
 )
 from LakshmanMusic.utils.exceptions import AssistantErr
@@ -70,12 +65,6 @@ def get_chat_stream_lock(chat_id: int) -> asyncio.Lock:
 
 
 def _schedule_miniapp_sync(chat_id: int) -> None:
-    try:
-        from LakshmanMusic.utils.miniapp_bridge import sync_chat_state
-
-        asyncio.create_task(sync_chat_state(chat_id))
-    except Exception:
-        pass
     try:
         from LakshmanMusic.utils.autoplay_prefetch import schedule_next_preload
 
@@ -158,56 +147,8 @@ async def _enforce_queue_policy(
     mystic=None,
     silent: bool = False,
 ) -> dict | None:
-    """Enforce per-group /dplay and /queuelimit before adding to an active queue."""
-    try:
-        queuelimit = await get_queuelimit(chat_id)
-        dplay_enabled = await is_dplay_enabled(chat_id)
-    except Exception:
-        return None
-
-    denial = check_queue_admission(
-        db.get(chat_id),
-        user_id=user_id,
-        user_name=user_name,
-        vidid=vidid,
-        title=title,
-        queuelimit=queuelimit,
-        dplay_enabled=dplay_enabled,
-    )
-    if denial is None:
-        return None
-
-    if not silent:
-        if denial["reason"] == "duplicate":
-            existing = denial["existing"]
-            notice = format_duplicate_blocked_notice(
-                existing.get("title") or title or "Track",
-                int(existing.get("position") or 0),
-                is_playing=bool(existing.get("is_playing")),
-            )
-        else:
-            notice = format_queuelimit_notice(
-                int(denial["limit"]),
-                int(denial["current"]),
-                actor_mention=user_name,
-            )
-        sent = None
-        if mystic is not None:
-            try:
-                sent = await mystic.edit_text(notice, disable_web_page_preview=True)
-            except Exception:
-                sent = None
-        if sent is None:
-            try:
-                sent = await app.send_message(
-                    chat_id=original_chat_id,
-                    text=notice,
-                    disable_web_page_preview=True,
-                )
-            except Exception:
-                sent = None
-        schedule_ephemeral_delete(sent)
-    return denial
+    """No-op after removing /queuelimit and /dplay (standard Alone-style queue)."""
+    return None
 
 
 async def _join_or_force_swap(
@@ -286,7 +227,7 @@ async def stream(
 ):
     if not result:
         return
-    # Playlist and YouTube/AllSupport/Spotify streams download concurrently outside
+    # Playlist and YouTube/Spotify streams download concurrently outside
     # get_chat_stream_lock(chat_id) so a second /play or /vplay starts downloading immediately
     # in parallel, then acquires get_chat_stream_lock(chat_id) only for the fast VC join/queue commit.
     if streamtype in ("playlist", "youtube"):
@@ -615,28 +556,10 @@ async def _stream_impl(
         direct = True
         try:
             if is_direct_social:
-                social_url = result.get("original_url") or link
-                try:
-                    from LakshmanMusic import AllSupport
-
-                    exp_soc_sec = int(time_to_seconds(duration_min) or 0) if duration_min else 0
-                    file_path, direct = await AllSupport.download(
-                        social_url,
-                        mystic,
-                        video=bool(status),
-                        expected_duration_sec=exp_soc_sec,
-                        progress_cb=progress_ctrl.report_bytes,
-                    )
-                except asyncio.CancelledError:
-                    raise
-                except Exception as ex:
-                    print(ex)
-                    file_path = None
-                if not file_path:
-                    file_path = (
-                        result.get("video_stream_url") if status else result.get("stream_url")
-                    ) or result.get("stream_url")
-                    direct = False
+                file_path = (
+                    result.get("video_stream_url") if status else result.get("stream_url")
+                ) or result.get("stream_url")
+                direct = False
             elif spotify and not vidid:
                 try:
                     from LakshmanMusic import Spotify

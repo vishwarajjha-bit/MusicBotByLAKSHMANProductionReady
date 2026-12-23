@@ -33,13 +33,3 @@ async def pause_admin(cli, message: Message, _, chat_id):
         reply_markup=close_markup(_),
     )
     schedule_ephemeral_delete(sent)
-    try:
-        from LakshmanMusic.utils.miniapp_bridge import (
-            ensure_now_playing_controls,
-            sync_chat_state,
-        )
-
-        await ensure_now_playing_controls(chat_id, force_repost=True)
-        await sync_chat_state(chat_id)
-    except Exception:
-        pass

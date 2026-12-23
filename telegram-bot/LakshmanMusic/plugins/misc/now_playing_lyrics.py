@@ -35,30 +35,7 @@ async def _fetch_lyrics_text(title: str, artist: str = "", duration: int = 0) ->
     query_title = clean_title or title
     query_artist = artist if artist and not artist.lower().startswith("requested by") else guessed_artist
 
-    # 1. Try Ondine Mini App multi-source lyrics endpoint first
-    server_url = str(getattr(config, "MINI_APP_SERVER_URL", "") or "").rstrip("/")
-    if server_url:
-        try:
-            async with httpx.AsyncClient(timeout=6.0) as client:
-                resp = await client.get(
-                    f"{server_url}/api/music/lyrics",
-                    params={
-                        "title": query_title,
-                        "artist": query_artist,
-                        "duration": max(0, int(duration or 0)),
-                    },
-                )
-                if resp.status_code == 200:
-                    data = resp.json() or {}
-                    text = data.get("plainLyrics") or data.get("lyrics")
-                    if not text and isinstance(data.get("lines"), list) and data["lines"]:
-                        text = "\n".join(str(x.get("text") or "") for x in data["lines"] if x.get("text"))
-                    if text and str(text).strip():
-                        return str(text).strip(), query_artist
-        except Exception as exc:
-            LOGGER.debug("MiniApp lyrics lookup skipped: %s", exc)
-
-    # 2. Direct lrclib.net fallback (zero API key needed)
+    # Direct lrclib.net lookup (zero API key needed)
     try:
         async with httpx.AsyncClient(timeout=7.0) as client:
             params = {"q": f"{query_title} {query_artist}".strip()}
@@ -74,7 +51,7 @@ async def _fetch_lyrics_text(title: str, artist: str = "", duration: int = 0) ->
                             found_artist = str(item.get("artistName") or query_artist or "").strip()
                             return str(text).strip(), found_artist
     except Exception as exc:
-        LOGGER.debug("LRCLIB lyrics fallback failed: %s", exc)
+        LOGGER.debug("LRCLIB lyrics lookup failed: %s", exc)
 
     return None, query_artist
 
@@ -98,7 +75,7 @@ async def now_playing_lyrics_cb(client, query: CallbackQuery):
     lyrics_text, resolved_artist = await _fetch_lyrics_text(raw_title, duration=dur_sec)
     if not lyrics_text:
         return await query.answer(
-            "Lyrics not found for this track. Try Synced Lyrics in the Mini App!",
+            "Lyrics not found for this track.",
             show_alert=True,
         )
 
@@ -115,7 +92,7 @@ async def now_playing_lyrics_cb(client, query: CallbackQuery):
             )
         await query.answer("✅ Lyrics sent to your DM!", show_alert=False)
     except Exception:
-        # User hasn't started bot DM or granted write access yet -> open DM directly via Telegram URL (zero group spam!)
+        # User hasn't started bot DM yet -> open DM directly via Telegram URL (zero group spam!)
         token = store_pending_dm_lyrics(chunks)
         bot_username = getattr(app, "username", "") or ""
         if bot_username:
@@ -124,6 +101,6 @@ async def now_playing_lyrics_cb(client, query: CallbackQuery):
             except Exception:
                 pass
         await query.answer(
-            "Start the bot in DM first (or allow Bot DM in Mini App Crate) to receive lyrics privately!",
+            "Start the bot in DM first to receive lyrics privately!",
             show_alert=True,
         )

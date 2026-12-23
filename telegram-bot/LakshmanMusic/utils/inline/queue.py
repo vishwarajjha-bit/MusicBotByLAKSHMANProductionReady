@@ -81,16 +81,9 @@ def queue_back_markup(_, CPLAY):
 
 
 def aq_markup(_, chat_id):
-    from LakshmanMusic.utils.inline.play import _vc_miniapp_url
-
     buttons = [
         [
-            styled_button(
-                text="🎛️ Queue & Mini App",
-                style="primary",
-                url=_vc_miniapp_url(chat_id),
-            ),
-            styled_button(text="ᴄʟᴏsᴇ", style="danger", callback_data="close"),
+            styled_button(text="✖ ᴄʟᴏsᴇ", style="danger", callback_data="close"),
         ],
     ]
     return buttons
