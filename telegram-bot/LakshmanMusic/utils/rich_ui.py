@@ -677,7 +677,9 @@ async def send_rich_panel(
         rich_msg_obj: Dict[str, Any] = {"html": rich_html}
         if hero_video_file_id:
             v_kind = "animation" if hero_video_kind == "animation" else "video"
-            rich_msg_obj["media"] = [{"id": "dash_hero_video", "type": v_kind, v_kind: hero_video_file_id}]
+            rich_msg_obj["media"] = [
+                {"id": "dash_hero_video", "media": {"type": v_kind, "media": hero_video_file_id}}
+            ]
         rich_payload: Dict[str, Any] = {
             "chat_id": int(chat_id),
             "rich_message": rich_msg_obj,
@@ -991,6 +993,38 @@ def _extract_markup_rows(reply_markup: Any) -> List[List[Dict[str, Any]]]:
     return []
 
 
+def _find_photo_file_id_recursive(obj: Any, depth: int = 0) -> str:
+    """Recursively locate a reusable Telegram photo file_id in a Bot API Rich Message response."""
+    if depth > 6:
+        return ""
+    if isinstance(obj, dict):
+        if obj.get("file_id") and isinstance(obj["file_id"], str):
+            val = obj["file_id"].strip()
+            if val and not val.startswith(("http://", "https://", "attach://")):
+                return val
+        photos = obj.get("photo")
+        if isinstance(photos, list) and photos:
+            last = photos[-1]
+            if isinstance(last, dict) and isinstance(last.get("file_id"), str) and last["file_id"].strip():
+                return last["file_id"].strip()
+        for key in ("rich_message", "media", "blocks", "items", "photo"):
+            if key in obj:
+                found = _find_photo_file_id_recursive(obj[key], depth + 1)
+                if found:
+                    return found
+        for val in obj.values():
+            if isinstance(val, (dict, list)):
+                found = _find_photo_file_id_recursive(val, depth + 1)
+                if found:
+                    return found
+    elif isinstance(obj, list):
+        for item in obj:
+            found = _find_photo_file_id_recursive(item, depth + 1)
+            if found:
+                return found
+    return ""
+
+
 def _extract_photo_file_id_from_result(result: Any) -> str:
     """Best-effort extract of a reusable Telegram photo file_id from a sendRichMessage response."""
     if not isinstance(result, dict):
@@ -1005,14 +1039,40 @@ def _extract_photo_file_id_from_result(result: Any) -> str:
         media = rm.get("media")
         if isinstance(media, list):
             for item in media:
-                if isinstance(item, dict) and item.get("type") == "photo":
+                if isinstance(item, dict):
+                    nested = item.get("media")
+                    if isinstance(nested, dict):
+                        if isinstance(nested.get("file_id"), str) and nested["file_id"].strip():
+                            return nested["file_id"].strip()
+                        if isinstance(nested.get("media"), str):
+                            cand = nested["media"].strip()
+                            if cand and not cand.startswith(("http://", "https://", "attach://")):
+                                return cand
                     for key in ("file_id", "photo"):
                         val = item.get(key)
                         if isinstance(val, str) and val and not val.startswith(("http://", "https://", "attach://")):
                             return val
                         if isinstance(val, dict) and val.get("file_id"):
                             return str(val["file_id"])
-    return ""
+    return _find_photo_file_id_recursive(result)
+
+
+def _music_row_icon(key_html: str) -> str:
+    """Assign sleek matching emoji icons for Rich Music Card detail lines."""
+    if any(em in key_html for em in ("🎧", "✨", "⏱", "🥀", "🎵", "🔴", "📡")):
+        return key_html
+    plain = _strip_html(key_html).lower()
+    if "title" in plain or "ᴛɪᴛʟᴇ" in plain or "stream" in plain or "sᴛʀᴇᴀᴍ" in plain:
+        return f"✨ {key_html}"
+    if "dur" in plain or "ᴅᴜʀ" in plain:
+        return f"⏱ {key_html}"
+    if "req" in plain or "ʀᴇǫ" in plain:
+        return f"🥀 {key_html}"
+    if "listener" in plain or "ʟɪsᴛᴇɴᴇʀ" in plain:
+        return f"🎧 {key_html}"
+    if "type" in plain or "ᴛʏᴘᴇ" in plain:
+        return f"📡 {key_html}"
+    return f"▸ {key_html}"
 
 
 def _build_music_card_rich_html(
@@ -1025,19 +1085,23 @@ def _build_music_card_rich_html(
     heading_level: int = 2,
     align: str = "center",
 ) -> str:
-    """Build Bot API 10.1+ Rich HTML music card with optional inline photo, bordered table & embedded RGB buttons."""
-    lvl = max(1, min(6, int(heading_level)))
-    parts: List[str] = [f"<h{lvl}>{_normalize_bot_api_html(heading)}</h{lvl}>"]
+    """Build Bot API 10.2+ Rich HTML music card matching the two-blockquote card + embedded RGB pill buttons layout."""
+    parts: List[str] = []
     if has_photo:
         parts.append('<img src="tg://photo?id=np_thumb">')
-    if table_rows:
-        parts.append("<hr>")
-        norm_rows = [(_normalize_bot_api_html(k), _normalize_bot_api_html(v)) for k, v in table_rows]
-        parts.append(_table_to_rich_html((), norm_rows))
+    clean_heading = _normalize_bot_api_html(heading).strip()
+    if clean_heading:
+        parts.append(f"<blockquote>{clean_heading}</blockquote>")
+    detail_lines: List[str] = []
+    for k_html, v_html in table_rows:
+        k_norm = _music_row_icon(_normalize_bot_api_html(k_html).strip())
+        v_norm = _normalize_bot_api_html(v_html).strip()
+        detail_lines.append(f"{k_norm} <b>:</b> {v_norm}")
     if extra_html:
-        parts.append(f"<p>{_normalize_bot_api_html(extra_html)}</p>")
+        detail_lines.append(_normalize_bot_api_html(extra_html).strip())
+    if detail_lines:
+        parts.append(f"<blockquote>{'<br>'.join(detail_lines)}</blockquote>")
     if button_rows:
-        parts.append("<hr>")
         for row in button_rows:
             if row:
                 inner = "".join(_rich_button_to_html(b) for b in row)
@@ -1106,7 +1170,9 @@ class _RichMessageProxy:
         )
         rich_msg: Dict[str, Any] = {"html": rich_html}
         if use_photo:
-            rich_msg["media"] = [{"id": "np_thumb", "type": "photo", "photo": self._photo_file_id}]
+            rich_msg["media"] = [
+                {"id": "np_thumb", "media": {"type": "photo", "media": self._photo_file_id}}
+            ]
 
         ok, data = await _bot_api_post(
             "editMessageText",
@@ -1227,7 +1293,7 @@ async def send_rich_music_card(
                     photo_bytes = fp.read()
                 rich_msg_obj = {
                     "html": rich_html,
-                    "media": [{"id": "np_thumb", "type": "photo", "photo": "attach://np_thumb"}],
+                    "media": [{"id": "np_thumb", "media": {"type": "photo", "media": "attach://np_thumb"}}],
                 }
                 form_data: Dict[str, Any] = {
                     "chat_id": str(int(chat_id)),
@@ -1247,7 +1313,7 @@ async def send_rich_music_card(
         else:
             rich_msg_obj = {"html": rich_html}
             if is_url:
-                rich_msg_obj["media"] = [{"id": "np_thumb", "type": "photo", "photo": photo_str}]
+                rich_msg_obj["media"] = [{"id": "np_thumb", "media": {"type": "photo", "media": photo_str}}]
             payload: Dict[str, Any] = {
                 "chat_id": int(chat_id),
                 "rich_message": rich_msg_obj,

@@ -1192,6 +1192,9 @@ class Call(PyTgCalls):
             stale_in_call = False
             for attr in ("calls", "active_calls"):
                 calls_obj = getattr(assistant, attr, None)
+                if asyncio.iscoroutine(calls_obj):
+                    calls_obj.close()
+                    continue
                 if callable(calls_obj):
                     continue
                 if isinstance(calls_obj, dict) and chat_id in calls_obj:

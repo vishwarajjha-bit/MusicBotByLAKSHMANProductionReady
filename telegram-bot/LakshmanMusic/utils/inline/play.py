@@ -124,8 +124,8 @@ def stream_markup_timer(_, chat_id, played, dur):
         [
             styled_button(text="▷", style="success", callback_data=f"ADMIN Resume|{chat_id}"),
             styled_button(text="II", style="primary", callback_data=f"ADMIN Pause|{chat_id}"),
-            styled_button(text="‣‣I", style="primary", callback_data=f"ADMIN Skip|{chat_id}"),
             styled_button(text="↻", style="success", callback_data=f"ADMIN Replay|{chat_id}"),
+            styled_button(text="‣‣I", style="primary", callback_data=f"ADMIN Skip|{chat_id}"),
             styled_button(text="▢", style="danger", callback_data=f"ADMIN Stop|{chat_id}"),
         ],
         [
