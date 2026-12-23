@@ -21,6 +21,7 @@ import json
 import logging
 import random
 import re
+import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import httpx
@@ -430,16 +431,19 @@ async def play_welcome_animation(
     chat_id: int,
     welcome_text: str = "WELCOME BACK!",
     *,
-    reveal_delay: float = 0.11,
-    hold_delay: float = 0.42,
-    erase_delay: float = 0.03,
+    reveal_delay: float = 0.08,
+    hold_delay: float = 0.35,
+    erase_delay: float = 0.02,
+    max_duration: float = 3.0,
 ) -> bool:
-    """Animate bold welcome banner typing & erasing letter-by-letter in private DM."""
+    """Animate bold welcome banner typing & erasing letter-by-letter, finishing within `max_duration` seconds."""
     if int(chat_id) < 0:
         return False
     reveal, erase = build_welcome_animation_frames(welcome_text, chars_per_step=1)
     if not reveal:
         return False
+    started = time.monotonic()
+    deadline = started + max(0.8, float(max_duration))
     ok, data = await _bot_api_post(
         "sendMessage",
         {
@@ -455,8 +459,13 @@ async def play_welcome_animation(
     if not msg_id:
         return False
     try:
+        # Reserve time for final clean frame, hold, and erase/delete
+        reveal_cutoff = deadline - max(0.6, hold_delay + 0.35)
         for frame in reveal[1:]:
-            await asyncio.sleep(reveal_delay)
+            if time.monotonic() >= reveal_cutoff:
+                break
+            if reveal_delay > 0:
+                await asyncio.sleep(min(reveal_delay, max(0.0, reveal_cutoff - time.monotonic())))
             e_ok, _ = await _bot_api_post(
                 "editMessageText",
                 {
@@ -468,6 +477,7 @@ async def play_welcome_animation(
             )
             if not e_ok:
                 break
+
         await _bot_api_post(
             "editMessageText",
             {
@@ -477,8 +487,19 @@ async def play_welcome_animation(
                 "parse_mode": "HTML",
             },
         )
-        await asyncio.sleep(hold_delay)
-        for frame in erase:
+
+        rem_hold = min(hold_delay, max(0.0, deadline - time.monotonic() - 0.35))
+        if rem_hold > 0:
+            await asyncio.sleep(rem_hold)
+
+        # Erase briskly so reveal + hold + erase finishes cleanly around max_duration (3s)
+        erase_frames = erase[::2] if len(erase) > 6 else erase
+        if erase and (not erase_frames or erase_frames[-1] != erase[-1]):
+            erase_frames = list(erase_frames) + [erase[-1]]
+        delete_margin = 0.12
+        for frame in erase_frames:
+            if time.monotonic() >= deadline - delete_margin:
+                break
             e_ok, _ = await _bot_api_post(
                 "editMessageText",
                 {
@@ -490,7 +511,8 @@ async def play_welcome_animation(
             )
             if not e_ok:
                 break
-            await asyncio.sleep(erase_delay)
+            if erase_delay > 0 and time.monotonic() < deadline - delete_margin:
+                await asyncio.sleep(min(erase_delay, max(0.0, deadline - delete_margin - time.monotonic())))
         return True
     except Exception as exc:
         LOGGER.debug("Welcome animation ended early: %s", exc)

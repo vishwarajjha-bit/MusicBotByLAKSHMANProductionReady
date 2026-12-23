@@ -312,10 +312,12 @@ async def start_pm(client, message: Message, _):
     from LakshmanMusic.utils.font import sans_bold, sans_bold_italic, small_caps
     from LakshmanMusic.utils.inline.start import private_panel_groups
     from LakshmanMusic.utils.rich_ui import play_welcome_animation, send_rich_panel
-    from LakshmanMusic.utils.start_intro import play_start_intro
 
-    await play_start_intro(message)
-    await play_welcome_animation(message.chat.id, sans_bold("WELCOME BACK!"))
+    await play_welcome_animation(
+        message.chat.id,
+        sans_bold("WELCOME BACK!"),
+        max_duration=3.0,
+    )
 
     is_sudo_user = bool(user and (int(user.id) == int(config.OWNER_ID) or int(user.id) in SUDOERS))
     action_rows, control_rows = private_panel_groups(_, is_sudo=is_sudo_user)
@@ -387,10 +389,6 @@ async def start_pm(client, message: Message, _):
 @app.on_message(filters.command(["start"]) & filters.group & ~BANNED_USERS)
 @LanguageStart
 async def start_gp(client, message: Message, _):
-    from LakshmanMusic.utils.start_intro import play_start_intro
-
-    await play_start_intro(message)
-
     out = start_panel(_)
     uptime = int(time.time() - _boot_)
     cap = _["start_1"].format(app.mention, get_readable_time(uptime))
