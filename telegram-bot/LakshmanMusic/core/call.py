@@ -80,7 +80,34 @@ async def _send_stream_card(
     caption: str,
     reply_markup: InlineKeyboardMarkup | None = None,
 ):
-    """Send a Now Playing photo card, falling back cleanly to a text message if photos are forbidden."""
+    """Send a Now Playing card as a Rich HTML bubble (embedded photo, table & RGB buttons), falling back to non-collapsible photo/text."""
+    try:
+        from LakshmanMusic.utils.vc_listeners import (
+            apply_listeners_line_to_caption,
+            get_vc_listener_count,
+        )
+
+        cached_listeners = get_vc_listener_count(chat_id)
+        if cached_listeners > 0:
+            caption = apply_listeners_line_to_caption(caption, cached_listeners)
+    except Exception:
+        pass
+
+    try:
+        from LakshmanMusic.utils.rich_ui import send_rich_music_card
+
+        rich_msg = await send_rich_music_card(
+            chat_id,
+            photo=photo,
+            caption_html=caption,
+            reply_markup=reply_markup,
+            fallback_client=app,
+        )
+        if rich_msg is not None:
+            return rich_msg
+    except Exception:
+        pass
+
     if photo:
         try:
             return await app.send_photo(

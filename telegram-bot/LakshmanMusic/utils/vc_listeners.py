@@ -48,15 +48,13 @@ def clear_vc_listener_count(chat_id: int) -> None:
 
 
 def apply_listeners_line_to_caption(caption: str, count: int) -> str:
-    """Insert or update the live listeners line on a Now Playing Telegram caption (inside </blockquote> if present)."""
+    """Insert or update the live listeners line on a Now Playing Telegram caption."""
     base = str(caption or "").rstrip()
     clean_base = _LISTENER_LINE_RE.sub("", base).rstrip()
+    # Unwrap accidental blockquote on music card captions so Telegram never collapses them
+    if clean_base.lower().startswith("<blockquote>") and clean_base.lower().endswith("</blockquote>"):
+        clean_base = clean_base[len("<blockquote>") : -len("</blockquote>")].strip()
     n = max(0, int(count or 0))
     if n <= 0:
         return clean_base
-    line = f"🎧 <b>ʟɪsᴛᴇɴᴇʀs :</b> <code>{n}</code>"
-    low = clean_base.lower()
-    if low.endswith("</blockquote>"):
-        inner = clean_base[: -len("</blockquote>")].rstrip()
-        return f"{inner}\n{line}</blockquote>"
-    return f"{clean_base}\n{line}"
+    return f"{clean_base}\n🎧 <b>ʟɪsᴛᴇɴᴇʀs :</b> <code>{n}</code>"

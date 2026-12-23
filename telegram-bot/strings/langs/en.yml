@@ -168,14 +168,14 @@ ping_2 : "<blockquote><b>🏓 𝗣𝗢𝗡𝗚 : <code>{0}ᴍs</code></b>\n\n<b>
 queue_1 : "<blockquote><b>⏳ ғᴇᴛᴄʜɪɴɢ ǫᴜᴇᴜᴇ...</b>\n└ ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ...</blockquote>"
 queue_2 : "<blockquote><b>📭 ǫᴜᴇᴜᴇ ᴇᴍᴘᴛʏ</b></blockquote>"
 queue_3 : "<blockquote><b>🧾 ǫᴜᴇᴜᴇ ʟɪsᴛ</b>\n└ <a href=\"{0}\">ᴄʟɪᴄᴋ ʜᴇʀᴇ ᴛᴏ ᴠɪᴇᴡ</a></blockquote>"
-queue_4 : "<blockquote><b>🧾 𝗔𝗗𝗗𝗘𝗗 𝗧𝗢 𝗤𝗨𝗘𝗨𝗘 #{0}</b>\n\n├ <b>ᴛɪᴛʟᴇ :</b> {1}\n├ <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{2} ᴍɪɴᴜᴛᴇs</code>\n└ <b>ʀᴇǫᴜᴇsᴛᴇᴅ ʙʏ :</b> {3}</blockquote>"
+queue_4 : "🧾 <b>𝗔𝗗𝗗𝗘𝗗 𝗧𝗢 𝗤𝗨𝗘𝗨𝗘 #{0}</b>\n\n├ <b>ᴛɪᴛʟᴇ :</b> {1}\n├ <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{2} ᴍɪɴᴜᴛᴇs</code>\n└ <b>ʀᴇǫᴜᴇsᴛᴇᴅ ʙʏ :</b> {3}"
 queue_5 : "<blockquote><b>ℹ️ sɪɴɢʟᴇ ᴛʀᴀᴄᴋ</b>\nᴛʜᴇʀᴇ's ᴏɴʟʏ ᴏɴᴇ ǫᴜᴇᴜᴇᴅ ᴛʀᴀᴄᴋ. ᴀᴅᴅ ᴍᴏʀᴇ ᴛᴏ ᴄʜᴇᴄᴋ ʟɪsᴛ.</blockquote>"
 queue_6 : "<blockquote><b>🕚 ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>ᴜɴᴋɴᴏᴡɴ</code>\n└ ᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ᴛᴏ ɢᴇᴛ ᴡʜᴏʟᴇ ǫᴜᴇᴜᴇᴅ ʟɪsᴛ.</blockquote>"
 queue_7 : "\nᴄʟɪᴄᴋ ᴏɴ ʙᴜᴛᴛᴏɴ ʙᴇʟᴏᴡ ᴛᴏ ɢᴇᴛ ᴡʜᴏʟᴇ ǫᴜᴇᴜᴇᴅ ʟɪsᴛ."
-queue_8 : "<blockquote><b>🎵 {0} ᴘʟᴀʏᴇʀ</b>\n\n├ <b>sᴛʀᴇᴀᴍɪɴɢ :</b> {1}\n├ <b>ᴛʏᴘᴇ :</b> <code>{2}</code>\n├ <b>ʀᴇǫᴜᴇsᴛᴇᴅ ʙʏ :</b> {3}{4}</blockquote>"
+queue_8 : "🎵 <b>{0} ᴘʟᴀʏᴇʀ</b>\n\n├ <b>sᴛʀᴇᴀᴍɪɴɢ :</b> {1}\n├ <b>ᴛʏᴘᴇ :</b> <code>{2}</code>\n├ <b>ʀᴇǫᴜᴇsᴛᴇᴅ ʙʏ :</b> {3}{4}"
 
-stream_1 : "<blockquote><b>🎵 𝗦𝗧𝗔𝗥𝗧𝗘𝗗 𝗦𝗧𝗥𝗘𝗔𝗠𝗜𝗡𝗚</b>\n\n├ <b>ᴛɪᴛʟᴇ :</b> <a href=\"{0}\">{1}</a>\n├ <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{2} ᴍɪɴᴜᴛᴇs</code>\n└ <b>ʀᴇǫᴜᴇsᴛᴇᴅ ʙʏ :</b> {3}</blockquote>"
-stream_2 : "<blockquote><b>🔴 𝗟𝗜𝗩𝗘 𝗦𝗧𝗥𝗘𝗔𝗠 𝗦𝗧𝗔𝗥𝗧𝗘𝗗</b>\n\n├ <b>ᴛʏᴘᴇ :</b> <code>ʟɪᴠᴇ sᴛʀᴇᴀᴍ [ᴜʀʟ]</code>\n└ <b>ʀᴇǫᴜᴇsᴛᴇᴅ ʙʏ :</b> {0}</blockquote>"
+stream_1 : "🎵 <b>𝗦𝗧𝗔𝗥𝗧𝗘𝗗 𝗦𝗧𝗥𝗘𝗔𝗠𝗜𝗡𝗚</b>\n\n├ <b>ᴛɪᴛʟᴇ :</b> <a href=\"{0}\">{1}</a>\n├ <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{2} ᴍɪɴᴜᴛᴇs</code>\n└ <b>ʀᴇǫᴜᴇsᴛᴇᴅ ʙʏ :</b> {3}"
+stream_2 : "🔴 <b>𝗟𝗜𝗩𝗘 𝗦𝗧𝗥𝗘𝗔𝗠 𝗦𝗧𝗔𝗥𝗧𝗘𝗗</b>\n\n├ <b>ᴛʏᴘᴇ :</b> <code>ʟɪᴠᴇ sᴛʀᴇᴀᴍ [ᴜʀʟ]</code>\n└ <b>ʀᴇǫᴜᴇsᴛᴇᴅ ʙʏ :</b> {0}"
 
 
 CLOSE_BUTTON  : "ᴄʟᴏsᴇ"

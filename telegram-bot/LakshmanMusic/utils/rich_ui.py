@@ -881,3 +881,430 @@ async def edit_rich_panel(
         return {"ok": True, "mode": "caption", "result": data.get("result")}
 
     return {"ok": False, "error": str(data.get("description") or data)}
+
+
+_TREE_PREFIX_RE = re.compile(r"^[├└│»•▸►›\-\s]+")
+_SPLIT_COLON_OUTSIDE_TAG_RE = re.compile(r":(?![^<]*>)")
+_OUTER_BLOCKQUOTE_RE = re.compile(r"^\s*<blockquote(?:\s+[^>]*)?>([\s\S]*?)</blockquote>\s*$", re.IGNORECASE)
+_HTML_IMG_EXT_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
+
+
+class _RichCaptionStr(str):
+    """String subclass exposing `.html` so Pyrogram callers like callback.py can read HTML captions."""
+
+    @property
+    def html(self) -> str:
+        return str(self)
+
+
+class _RichChat:
+    __slots__ = ("id",)
+
+    def __init__(self, chat_id: int) -> None:
+        self.id = int(chat_id)
+
+
+def _strip_outer_blockquote(text: str) -> str:
+    s = str(text or "").strip()
+    while True:
+        m = _OUTER_BLOCKQUOTE_RE.match(s)
+        if not m:
+            break
+        s = m.group(1).strip()
+    return s
+
+
+def _split_music_card_kv(line: str) -> Optional[Tuple[str, str]]:
+    """Split a music card HTML line like `├ <b>ᴛɪᴛʟᴇ :</b> <a href=\"...\">Song</a>` into (key_html, val_html)."""
+    cleaned = _TREE_PREFIX_RE.sub("", line).strip()
+    if not cleaned:
+        return None
+    # Match `<b>KEY :</b> VALUE` or `🎧 <b>KEY :</b> VALUE`
+    m = re.match(r"^(.*?<b>[^<]*?)\s*:\s*(</b>)(.*)$", cleaned, re.IGNORECASE)
+    if m:
+        key_part = (m.group(1) + m.group(2)).strip()
+        val_part = m.group(3).strip()
+        if _strip_html(key_part) and val_part:
+            return key_part, val_part
+    # Generic split on first colon outside HTML tags
+    parts = _SPLIT_COLON_OUTSIDE_TAG_RE.split(cleaned, maxsplit=1)
+    if len(parts) == 2:
+        key_part = parts[0].strip()
+        val_part = parts[1].strip()
+        if _strip_html(key_part) and val_part:
+            return key_part, val_part
+    return None
+
+
+def parse_music_card_caption(caption_html: str) -> Dict[str, Any]:
+    """Parse existing Now Playing / Queue HTML caption into heading + structured table rows."""
+    raw = _strip_outer_blockquote(_normalize_bot_api_html(caption_html))
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    heading = "🎵 <b>𝗦𝗧𝗔𝗥𝗧𝗘𝗗 𝗦𝗧𝗥𝗘𝗔𝗠𝗜𝗡𝗚</b>"
+    table_rows: List[Tuple[str, str]] = []
+    extra_lines: List[str] = []
+
+    for idx, ln in enumerate(lines):
+        kv = _split_music_card_kv(ln)
+        if idx == 0 and kv is None:
+            heading = ln
+            continue
+        if kv is not None:
+            k_html, v_html = kv
+            k_plain = _strip_html(k_html).lower()
+            if "🎧" not in k_html and ("listener" in k_plain or "ʟɪsᴛᴇɴᴇʀ" in k_plain):
+                k_html = f"🎧 {k_html}"
+            table_rows.append((k_html, v_html))
+        else:
+            extra_lines.append(ln)
+
+    heading_plain = _strip_html(heading).lower()
+    is_live = (
+        any(tok in heading_plain for tok in ("live", "ʟɪᴠᴇ", "𝗟𝗜𝗩𝗘".lower(), "🔴"))
+        or any(
+            any(tok in _strip_html(v).lower() for tok in ("live stream", "ʟɪᴠᴇ sᴛʀᴇᴀᴍ"))
+            for _, v in table_rows
+        )
+    )
+    return {
+        "heading": heading,
+        "table_rows": table_rows,
+        "extra_html": "<br>".join(extra_lines) if extra_lines else "",
+        "is_live": is_live,
+    }
+
+
+def _extract_markup_rows(reply_markup: Any) -> List[List[Dict[str, Any]]]:
+    """Extract Bot API JSON button rows from an InlineKeyboardMarkup or raw button list."""
+    if not reply_markup:
+        return []
+    inline_kb = getattr(reply_markup, "inline_keyboard", None)
+    if inline_kb is not None:
+        return serialize_button_rows(inline_kb)
+    if isinstance(reply_markup, (list, tuple)):
+        return serialize_button_rows(reply_markup)
+    return []
+
+
+def _extract_photo_file_id_from_result(result: Any) -> str:
+    """Best-effort extract of a reusable Telegram photo file_id from a sendRichMessage response."""
+    if not isinstance(result, dict):
+        return ""
+    photos = result.get("photo")
+    if isinstance(photos, list) and photos:
+        last = photos[-1]
+        if isinstance(last, dict) and last.get("file_id"):
+            return str(last["file_id"])
+    rm = result.get("rich_message")
+    if isinstance(rm, dict):
+        media = rm.get("media")
+        if isinstance(media, list):
+            for item in media:
+                if isinstance(item, dict) and item.get("type") == "photo":
+                    for key in ("file_id", "photo"):
+                        val = item.get(key)
+                        if isinstance(val, str) and val and not val.startswith(("http://", "https://", "attach://")):
+                            return val
+                        if isinstance(val, dict) and val.get("file_id"):
+                            return str(val["file_id"])
+    return ""
+
+
+def _build_music_card_rich_html(
+    heading: str,
+    table_rows: Sequence[Tuple[str, str]],
+    button_rows: Sequence[Sequence[Dict[str, Any]]],
+    *,
+    extra_html: str = "",
+    has_photo: bool = False,
+    heading_level: int = 2,
+    align: str = "center",
+) -> str:
+    """Build Bot API 10.1+ Rich HTML music card with optional inline photo, bordered table & embedded RGB buttons."""
+    lvl = max(1, min(6, int(heading_level)))
+    parts: List[str] = [f"<h{lvl}>{_normalize_bot_api_html(heading)}</h{lvl}>"]
+    if has_photo:
+        parts.append('<img src="tg://photo?id=np_thumb">')
+    if table_rows:
+        parts.append("<hr>")
+        norm_rows = [(_normalize_bot_api_html(k), _normalize_bot_api_html(v)) for k, v in table_rows]
+        parts.append(_table_to_rich_html((), norm_rows))
+    if extra_html:
+        parts.append(f"<p>{_normalize_bot_api_html(extra_html)}</p>")
+    if button_rows:
+        parts.append("<hr>")
+        for row in button_rows:
+            if row:
+                inner = "".join(_rich_button_to_html(b) for b in row)
+                parts.append(f'<tg-button-row align="{html.escape(align)}">{inner}</tg-button-row>')
+    return "\n".join(parts)
+
+
+def _guess_image_mime(path: str) -> str:
+    low = str(path or "").lower()
+    for ext, mime in _HTML_IMG_EXT_MIME.items():
+        if low.endswith(ext):
+            return mime
+    return "image/png"
+
+
+class _RichMessageProxy:
+    """Lightweight message-compatible proxy for a sent Bot API 10.1+ Rich HTML music card.
+
+    Exposes `.id`, `.message_id`, `.chat`, `.caption` (with `.html`), `.text`,
+    `edit_reply_markup`, `edit_caption`, `edit_text`, and `delete` so existing
+    timer/listener/queue/skip code updates buttons & listeners INSIDE the Rich bubble.
+    """
+
+    def __init__(
+        self,
+        *,
+        chat_id: int,
+        message_id: int,
+        caption_html: str,
+        heading: str,
+        table_rows: List[Tuple[str, str]],
+        button_rows: List[List[Dict[str, Any]]],
+        extra_html: str = "",
+        has_photo: bool = False,
+        photo_file_id: str = "",
+        heading_level: int = 2,
+    ) -> None:
+        self.id = int(message_id)
+        self.message_id = int(message_id)
+        self.chat = _RichChat(chat_id)
+        self.caption: Optional[_RichCaptionStr] = _RichCaptionStr(_strip_outer_blockquote(caption_html))
+        self.text: Optional[_RichCaptionStr] = None
+        self.is_rich_card = True
+        self._heading = heading
+        self._table_rows = list(table_rows)
+        self._button_rows = list(button_rows)
+        self._extra_html = extra_html
+        self._has_photo = bool(has_photo)
+        self._photo_file_id = str(photo_file_id or "")
+        self._heading_level = int(heading_level)
+        self._can_edit_with_photo: Optional[bool] = None if (has_photo and photo_file_id) else (False if has_photo else True)
+
+    async def _push_edit(self) -> bool:
+        """Edit the Rich HTML card in-place without ever accidentally stripping its photo."""
+        if self._has_photo and self._can_edit_with_photo is False:
+            return False
+
+        use_photo = bool(self._has_photo and self._photo_file_id)
+        rich_html = _build_music_card_rich_html(
+            self._heading,
+            self._table_rows,
+            self._button_rows,
+            extra_html=self._extra_html,
+            has_photo=use_photo,
+            heading_level=self._heading_level,
+        )
+        rich_msg: Dict[str, Any] = {"html": rich_html}
+        if use_photo:
+            rich_msg["media"] = [{"id": "np_thumb", "type": "photo", "photo": self._photo_file_id}]
+
+        ok, data = await _bot_api_post(
+            "editMessageText",
+            {
+                "chat_id": self.chat.id,
+                "message_id": self.id,
+                "rich_message": rich_msg,
+            },
+        )
+        if ok:
+            if use_photo:
+                self._can_edit_with_photo = True
+            return True
+        err_desc = str(data.get("description") or data)
+        if "not modified" in err_desc.lower():
+            return True
+        if use_photo:
+            self._can_edit_with_photo = False
+            LOGGER.warning("editMessageText on Rich music card with photo rejected (chat=%s): %s", self.chat.id, err_desc)
+        else:
+            LOGGER.debug("editMessageText on Rich music card failed (chat=%s): %s", self.chat.id, err_desc)
+        return False
+
+    async def edit_reply_markup(self, reply_markup: Any = None, **kwargs: Any) -> "_RichMessageProxy":
+        self._button_rows = _extract_markup_rows(reply_markup)
+        await self._push_edit()
+        return self
+
+    async def edit_caption(
+        self,
+        caption: Optional[str] = None,
+        reply_markup: Any = None,
+        **kwargs: Any,
+    ) -> "_RichMessageProxy":
+        if caption is not None:
+            parsed = parse_music_card_caption(caption)
+            self._heading = parsed["heading"]
+            self._table_rows = list(parsed["table_rows"])
+            self._extra_html = parsed["extra_html"]
+            self.caption = _RichCaptionStr(_strip_outer_blockquote(caption))
+        if reply_markup is not None:
+            self._button_rows = _extract_markup_rows(reply_markup)
+        await self._push_edit()
+        return self
+
+    async def edit_text(
+        self,
+        text: Optional[str] = None,
+        reply_markup: Any = None,
+        **kwargs: Any,
+    ) -> "_RichMessageProxy":
+        if text is not None:
+            parsed = parse_music_card_caption(text)
+            self._heading = parsed["heading"]
+            self._table_rows = list(parsed["table_rows"])
+            self._extra_html = parsed["extra_html"]
+            self.caption = _RichCaptionStr(_strip_outer_blockquote(text))
+        if reply_markup is not None:
+            self._button_rows = _extract_markup_rows(reply_markup)
+        await self._push_edit()
+        return self
+
+    async def delete(self) -> bool:
+        ok, _ = await _bot_api_post(
+            "deleteMessage",
+            {"chat_id": self.chat.id, "message_id": self.id},
+        )
+        return ok
+
+
+async def send_rich_music_card(
+    chat_id: int,
+    photo: Optional[str],
+    caption_html: str,
+    reply_markup: Any = None,
+    *,
+    fallback_client: Any = None,
+    mystic: Any = None,
+    reply_to_message_id: Optional[int] = None,
+    heading_level: int = 2,
+) -> Any:
+    """Send a Now Playing Music Card as a true Bot API 10.1+ Rich HTML bubble with embedded photo, table & RGB buttons.
+
+    Falls back gracefully to non-collapsible Pyrogram `send_photo` (keeping Title, Duration,
+    Requested By, and Listeners 100% open & visible) if Telegram rejects inline `<img>` inside `sendRichMessage`.
+    """
+    global _RICH_SUPPORTED
+    import os
+
+    clean_caption = _strip_outer_blockquote(_normalize_bot_api_html(caption_html))
+    parsed = parse_music_card_caption(clean_caption)
+    heading = parsed["heading"]
+    table_rows = list(parsed["table_rows"])
+    extra_html = parsed["extra_html"]
+    button_rows = _extract_markup_rows(reply_markup)
+
+    photo_str = str(photo).strip() if photo else ""
+    is_url = photo_str.startswith(("http://", "https://"))
+    is_local = bool(photo_str and not is_url and os.path.isfile(photo_str))
+    has_photo = bool(is_url or is_local)
+
+    # 1. Try true Bot API 10.1+ sendRichMessage with embedded photo + bordered table + embedded RGB buttons
+    if _RICH_SUPPORTED is not False:
+        rich_html = _build_music_card_rich_html(
+            heading,
+            table_rows,
+            button_rows,
+            extra_html=extra_html,
+            has_photo=has_photo,
+            heading_level=heading_level,
+        )
+        ok = False
+        data: Dict[str, Any] = {}
+
+        if is_local:
+            try:
+                with open(photo_str, "rb") as fp:
+                    photo_bytes = fp.read()
+                rich_msg_obj = {
+                    "html": rich_html,
+                    "media": [{"id": "np_thumb", "type": "photo", "photo": "attach://np_thumb"}],
+                }
+                form_data: Dict[str, Any] = {
+                    "chat_id": str(int(chat_id)),
+                    "rich_message": json.dumps(rich_msg_obj),
+                }
+                if reply_to_message_id:
+                    form_data["reply_parameters"] = json.dumps({"message_id": int(reply_to_message_id)})
+                ok, data = await _bot_api_post_multipart(
+                    "sendRichMessage",
+                    form_data,
+                    {"np_thumb": (os.path.basename(photo_str) or "thumb.png", photo_bytes, _guess_image_mime(photo_str))},
+                )
+            except Exception as exc:
+                LOGGER.warning("sendRichMessage music card local photo read failed (%s): %s", photo_str, exc)
+                ok = False
+                data = {"description": str(exc)}
+        else:
+            rich_msg_obj = {"html": rich_html}
+            if is_url:
+                rich_msg_obj["media"] = [{"id": "np_thumb", "type": "photo", "photo": photo_str}]
+            payload: Dict[str, Any] = {
+                "chat_id": int(chat_id),
+                "rich_message": rich_msg_obj,
+            }
+            if reply_to_message_id:
+                payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
+            ok, data = await _bot_api_post("sendRichMessage", payload)
+
+        if ok:
+            _RICH_SUPPORTED = True
+            result = data.get("result") or {}
+            msg_id = int(result.get("message_id") or 0)
+            if msg_id:
+                if mystic is not None:
+                    try:
+                        await mystic.delete()
+                    except Exception:
+                        pass
+                photo_file_id = _extract_photo_file_id_from_result(result) if has_photo else ""
+                return _RichMessageProxy(
+                    chat_id=int(chat_id),
+                    message_id=msg_id,
+                    caption_html=clean_caption,
+                    heading=heading,
+                    table_rows=table_rows,
+                    button_rows=button_rows,
+                    extra_html=extra_html,
+                    has_photo=has_photo,
+                    photo_file_id=photo_file_id,
+                    heading_level=heading_level,
+                )
+        else:
+            err_desc = str(data.get("description") or data)
+            err_low = err_desc.lower()
+            LOGGER.warning("sendRichMessage (music_card) rejected (chat=%s has_photo=%s): %s", chat_id, has_photo, err_desc)
+            if _is_permanent_peer_error(err_low):
+                return None
+            if "method not found" in err_low:
+                _RICH_SUPPORTED = False
+
+    # 2. Safe fallback: non-collapsible Pyrogram photo card with full Title, Duration, Requested By & Listeners visible
+    if fallback_client is not None and has_photo:
+        try:
+            run = await fallback_client.send_photo(
+                chat_id=int(chat_id),
+                photo=photo_str,
+                caption=clean_caption,
+                reply_markup=reply_markup,
+            )
+            if mystic is not None:
+                try:
+                    await mystic.delete()
+                except Exception:
+                    pass
+            return run
+        except Exception:
+            pass
+
+    return None
+

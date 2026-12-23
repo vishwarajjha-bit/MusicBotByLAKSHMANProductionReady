@@ -19,7 +19,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from pyrogram.enums import ChatMembersFilter, ChatMemberStatus
 from pyrogram.types import InlineKeyboardMarkup
 
-from LakshmanMusic.utils.font import small_caps
+from LakshmanMusic.utils.font import sans_bold, small_caps
 from LakshmanMusic.utils.inline.buttons import styled_button
 
 LOGGER = logging.getLogger(__name__)
@@ -126,6 +126,27 @@ def build_anon_verify_prompt(command_label: str, *, required_right: str = "vc") 
         f"{small_caps('below to verify your identity and')} "
         f"<b>{right_label}</b> {small_caps('permission — your command will run immediately after verification.')}"
     )
+
+
+def build_anon_verify_rich_payload(command_label: str, *, required_right: str = "vc") -> Dict[str, Any]:
+    """Build structured Rich HTML Table payload for the Anonymous Admin Verification card."""
+    safe_cmd = html.escape((command_label or "/command").strip()[:32])
+    right_label = (
+        small_caps("change group info")
+        if required_right == "change_info"
+        else small_caps("manage video chats")
+    )
+    return {
+        "title": f"🛡 {sans_bold('ANONYMOUS ADMIN VERIFICATION')}",
+        "body_html": f"<i>{small_caps('Telegram hides your user ID when sending commands anonymously.')}</i>",
+        "table_headers": [small_caps("Field"), small_caps("Details")],
+        "table_rows": [
+            (f"⌨️ {small_caps('Command')}", f"<code>{safe_cmd}</code>"),
+            (f"🔐 {small_caps('Required')}", f"<b>{right_label}</b>"),
+            (f"⚡️ {small_caps('Action')}", small_caps("Verify & run immediately")),
+        ],
+        "quote_html": f"💡 {small_caps('Tap Verify & Execute below to confirm your admin rights.')}",
+    }
 
 
 def _prune_pending_anon_actions(now: Optional[float] = None) -> None:
@@ -468,8 +489,25 @@ async def prompt_anonymous_verification(
     allow_authusers: bool = False,
     required_right: str = "vc",
 ) -> Any:
-    """Send a 1-tap inline verification card for an anonymous group admin."""
+    """Send a 1-tap Rich HTML Table verification card with embedded RGB buttons for an anonymous group admin."""
+    from LakshmanMusic.utils.rich_ui import send_rich_panel
+
     if not is_group_anonymous_message(message):
+        res = await send_rich_panel(
+            message.chat.id,
+            title=f"⚠️ {sans_bold('CHANNEL SENDER NOT SUPPORTED')}",
+            body_html=f"<i>{small_caps('Please send commands using your personal account or as a group anonymous admin.')}</i>",
+            table_headers=[small_caps("Supported"), small_caps("Mode")],
+            table_rows=[
+                (f"👤 {small_caps('Personal Account')}", small_caps("Allowed")),
+                (f"🛡 {small_caps('Anonymous Admin')}", small_caps("Verify & Execute")),
+            ],
+            heading_level=2,
+            reply_to_message_id=getattr(message, "id", None),
+            fallback_client=client,
+        )
+        if res.get("ok"):
+            return res.get("result")
         return await message.reply_text(
             f"⚠️ <b>{small_caps('channel sender not supported')}</b>\n\n"
             f"» {small_caps('please send commands using your personal account or as a group anonymous admin.')}"
@@ -485,23 +523,38 @@ async def prompt_anonymous_verification(
         allow_authusers=allow_authusers,
         required_right=required_right,
     )
-    prompt_text = build_anon_verify_prompt(cmd_label, required_right=required_right)
-    markup = InlineKeyboardMarkup(
+    rich_data = build_anon_verify_rich_payload(cmd_label, required_right=required_right)
+    action_row = [
         [
-            [
-                styled_button(
-                    text=f"✅ {small_caps('verify & execute')}",
-                    style="success",
-                    callback_data=f"anon_verify|{entry.token}",
-                ),
-                styled_button(
-                    text=f"❌ {small_caps('cancel')}",
-                    style="danger",
-                    callback_data=f"anon_cancel|{entry.token}",
-                ),
-            ]
+            styled_button(
+                text=f"✅ {small_caps('verify & execute')}",
+                style="success",
+                callback_data=f"anon_verify|{entry.token}",
+            ),
+            styled_button(
+                text=f"❌ {small_caps('cancel')}",
+                style="danger",
+                callback_data=f"anon_cancel|{entry.token}",
+            ),
         ]
+    ]
+    res = await send_rich_panel(
+        message.chat.id,
+        title=rich_data["title"],
+        body_html=rich_data["body_html"],
+        table_headers=rich_data["table_headers"],
+        table_rows=rich_data["table_rows"],
+        quote_html=rich_data["quote_html"],
+        control_buttons=action_row,
+        heading_level=2,
+        reply_to_message_id=getattr(message, "id", None),
+        fallback_client=client,
     )
+    if res.get("ok"):
+        return res.get("result")
+
+    prompt_text = build_anon_verify_prompt(cmd_label, required_right=required_right)
+    markup = InlineKeyboardMarkup(action_row)
     return await message.reply_text(
         prompt_text,
         reply_markup=markup,

@@ -88,7 +88,35 @@ async def _send_card_or_text(
     reply_markup: InlineKeyboardMarkup | None = None,
     mystic=None,
 ):
-    """Render Now Playing card as photo if permitted, otherwise cleanly fall back to text without leaving Loading stuck."""
+    """Render Now Playing card as a Rich HTML bubble (embedded photo, table & RGB buttons), falling back to non-collapsible photo/text."""
+    try:
+        from LakshmanMusic.utils.vc_listeners import (
+            apply_listeners_line_to_caption,
+            get_vc_listener_count,
+        )
+
+        cached_listeners = get_vc_listener_count(original_chat_id)
+        if cached_listeners > 0:
+            caption = apply_listeners_line_to_caption(caption, cached_listeners)
+    except Exception:
+        pass
+
+    try:
+        from LakshmanMusic.utils.rich_ui import send_rich_music_card
+
+        rich_msg = await send_rich_music_card(
+            original_chat_id,
+            photo=photo,
+            caption_html=caption,
+            reply_markup=reply_markup,
+            fallback_client=app,
+            mystic=mystic,
+        )
+        if rich_msg is not None:
+            return rich_msg
+    except Exception:
+        pass
+
     if mystic is not None and photo:
         try:
             return await mystic.edit_media(
