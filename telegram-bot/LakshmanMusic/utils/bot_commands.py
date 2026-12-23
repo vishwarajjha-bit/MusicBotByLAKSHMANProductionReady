@@ -67,6 +67,8 @@ OWNER_PRIVATE_COMMANDS: Tuple[Tuple[str, str], ...] = PRIVATE_COMMANDS + (
     ("activevoice", "List active Voice Chats"),
     ("activevideo", "List active Video Chats"),
     ("ac", "Quick count of active Voice & Video Chats"),
+    ("ownergroups", "Joined groups & fresh direct invite links"),
+    ("mygroups", "Open joined groups panel"),
     ("autoend", "Configure empty-VC auto-end timer"),
     ("autoleave", "Toggle idle assistant auto-leave"),
     ("blacklistedchats", "View blacklisted chats list"),

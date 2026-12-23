@@ -46,7 +46,7 @@ async def helper_private(client: app, update: types.Message | types.CallbackQuer
         chat_id = update.message.chat.id
         language = await get_lang(chat_id)
         _ = get_string(language)
-        keyboard = help_pannel(_, True)
+        keyboard = help_pannel(_, True, is_sudo=_is_owner_or_sudo(update.from_user))
         try:
             await update.edit_message_text(
                 _["help_1"].format(get_safe_support_url(app.username)),
@@ -63,7 +63,7 @@ async def helper_private(client: app, update: types.Message | types.CallbackQuer
             pass
         language = await get_lang(update.chat.id)
         _ = get_string(language)
-        keyboard = help_pannel(_)
+        keyboard = help_pannel(_, is_sudo=_is_owner_or_sudo(update.from_user))
         cap = _["help_1"].format(get_safe_support_url(app.username))
         res = await send_rich_panel(
             update.chat.id,
@@ -103,6 +103,13 @@ async def helper_cb(client, CallbackQuery, _):
 
     callback_data = CallbackQuery.data.strip()
     cb = callback_data.split(None, 1)[1]
+    is_sudo = _is_owner_or_sudo(CallbackQuery.from_user)
+    if cb in SUDO_ONLY_HELP_PAGES and not is_sudo:
+        return await CallbackQuery.answer(
+            "This section is restricted to Bot Owner & Sudo users.",
+            show_alert=True,
+        )
+
     keyboard = help_back_markup(_)
     lang = await get_lang(CallbackQuery.message.chat.id)
 
@@ -117,7 +124,7 @@ async def helper_cb(client, CallbackQuery, _):
         "hb8": helpers.HELP_8,
         "hb9": helpers.HELP_9,
         "hb10": helpers.HELP_10,
-        "hb11": helpers.HELP_11,
+        "hb11": helpers.HELP_11 if is_sudo else helpers.HELP_11_USER,
     }
     if cb in page_map:
         localized = get_localized_help_page(lang, cb, page_map[cb])

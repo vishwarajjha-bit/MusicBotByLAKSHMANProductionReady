@@ -32,6 +32,12 @@ from LakshmanMusic.plugins.misc.join_request_dm import (
     set_auto_dm_cooldown,
     set_auto_dm_enabled,
 )
+from LakshmanMusic.utils.dashboard_video import (
+    clear_dashboard_video,
+    get_dashboard_video,
+    set_dashboard_video,
+    toggle_dashboard_video,
+)
 from LakshmanMusic.utils.database import (
     get_active_chats,
     get_active_video_chats,
@@ -39,7 +45,7 @@ from LakshmanMusic.utils.database import (
     is_autoleave,
     is_maintenance,
 )
-from LakshmanMusic.utils.font import small_caps
+from LakshmanMusic.utils.font import sans_bold, sans_bold_italic, small_caps
 from LakshmanMusic.utils.rich_ui import edit_rich_panel, rich_button, send_rich_panel
 from LakshmanMusic.utils.runtime_api_config import (
     get_api_status_snapshot,
@@ -81,64 +87,119 @@ async def _build_admin_home_view(user_id: int):
     dm_badge = "ON" if dm_stats["enabled"] else "OFF"
     maint_badge = "OFF" if maint_off else "ON"
 
-    title = f"⚡ {small_caps('lakshman control center')} · {role_label}"
-    body = f"<i>{small_caps('Standalone Voice Chat Music Bot — Live Admin Dashboard')}</i>"
+    vid = await get_dashboard_video()
+    vid_active = bool(vid.get("file_id") and vid.get("enabled"))
+    vid_badge = f"ON ({'GIF' if vid.get('kind') == 'animation' else 'MP4'})" if vid_active else ("Saved (OFF)" if vid.get("file_id") else "Not Set")
+
+    title = f"⚡ {sans_bold('Lakshman Control Center')} · {sans_bold(role_label)}"
+    body = f"<i>{sans_bold_italic('Control Center')} — {small_caps('Standalone Voice Chat Music Bot')}</i>"
     table_headers = [small_caps("Metric"), small_caps("Status")]
     table_rows = [
         (f"🔑 {small_caps('API Source')}", f"<b>{html.escape(api_badge)}</b>"),
         (f"🌐 {small_caps('API URL')}", f"<code>{html.escape(str(api['active_url']))}</code>"),
         (f"🛡 {small_caps('API Key')}", f"<code>{html.escape(str(api['active_key_masked']))}</code>"),
+        (f"🎬 {small_caps('Hero Video')}", f"<b>{vid_badge}</b>"),
         (f"📨 {small_caps('Auto-DM')}", f"<b>{dm_badge}</b> · {small_caps('Queue')}: <code>{dm_stats['pending_queue']}</code>"),
         (f"📊 {small_caps('DM Stats')}", f"<code>{dm_stats['reached_users']}</code> ok · <code>{dm_stats['blocked_users']}</code> fail"),
         (f"🎵 {small_caps('Active VCs')}", f"<b>{active_audio}</b> Audio / <b>{active_video}</b> Video"),
         (f"⚙ {small_caps('System')}", f"Maint: <b>{maint_badge}</b> · AutoEnd: <b>{'ON' if autoend_on else 'OFF'}</b>"),
     ]
     quote_html = f"💡 Cooldown: <code>{html.escape(str(dm_stats['cooldown_label']))}</code> · AutoLeave: <b>{'ON' if autoleave_on else 'OFF'}</b> · Secrets stay safe in <code>.env</code>."
-    buttons = [
+    action_buttons = [
         [
-            rich_button("🔑 Music API Manager", callback_data="adm_api", style="primary"),
-            rich_button("📨 Auto-DM Panel", callback_data="adm_dm", style="success" if dm_stats["enabled"] else "danger"),
+            rich_button(f"🔑 {small_caps('Music API')}", callback_data="adm_api", style="primary"),
+            rich_button(
+                f"📨 {small_caps('Auto-DM Panel')}",
+                callback_data="adm_dm",
+                style="success" if dm_stats["enabled"] else "danger",
+            ),
         ],
         [
-            rich_button("🎛 Sudo Controls", callback_data="adm_controls", style="primary"),
-            rich_button("🔗 Bot Links & Intro", callback_data="adm_links", style="primary"),
-        ],
-        [
-            rich_button("🔄 Refresh", callback_data="adm_home", style="success"),
-            rich_button("✖ Close", callback_data="adm_close", style="danger"),
+            rich_button(f"🎙 {small_caps('Live VCs')} ({active_audio})", callback_data="owner_live_vcs", style="success"),
+            rich_button(f"🌐 {small_caps('Joined Groups')}", callback_data="owner_groups_open", style="primary"),
         ],
     ]
-    return title, body, table_headers, table_rows, quote_html, buttons
+    control_buttons = [
+        [
+            rich_button(
+                f"🎬 {small_caps('Dashboard Video')}",
+                callback_data="adm_video",
+                style="success" if vid_active else "primary",
+            ),
+            rich_button(f"🎛 {small_caps('Sudo Controls')}", callback_data="adm_controls", style="primary"),
+        ],
+        [
+            rich_button(f"🔗 {small_caps('Links & Intro')}", callback_data="adm_links", style="primary"),
+            rich_button(f"🔄 {small_caps('Refresh')}", callback_data="adm_home", style="success"),
+        ],
+        [
+            rich_button(f"✖ {small_caps('Close')}", callback_data="adm_close", style="danger"),
+        ],
+    ]
+    return title, body, table_headers, table_rows, quote_html, action_buttons, control_buttons
+
+
+async def _build_video_menu_view():
+    vid = await get_dashboard_video()
+    has_vid = bool(vid.get("file_id"))
+    is_on = bool(has_vid and vid.get("enabled"))
+    kind_label = "GIF / Animation" if vid.get("kind") == "animation" else "MP4 Video"
+
+    title = f"🎬 {sans_bold('Dashboard Hero Video')}"
+    body = f"<i>{sans_bold_italic('Admin Panel Media')} — {small_caps('Displayed right below dashboard headline')}</i>"
+    t_hdr = [small_caps("Setting"), small_caps("Value")]
+    t_rows = [
+        (f"🎬 {small_caps('Media')}", "<b>Set</b>" if has_vid else "<b>Not Set</b>"),
+        (f"🟢 {small_caps('Display')}" if is_on else f"🔴 {small_caps('Display')}", "<b>ON</b>" if is_on else "<b>OFF</b>"),
+        (f"✨ {small_caps('Format')}", f"<b>{kind_label if has_vid else '—'}</b>"),
+    ]
+    quote_h = "Upload any MP4 video or GIF in DM. Bot API 10.1+ embeds it inside the Rich card; older clients fall back cleanly."
+    act_btns = [
+        [
+            rich_button(f"📤 {small_caps('Upload Video / GIF')}", callback_data="adm_video_upload", style="success"),
+            rich_button(
+                small_caps(f"Display: {'ON' if is_on else 'OFF'}"),
+                callback_data="adm_video_toggle",
+                style="success" if is_on else "danger",
+            ),
+        ],
+    ]
+    ctl_btns = [
+        [
+            rich_button(f"🗑 {small_caps('Remove Video')}", callback_data="adm_video_clear", style="danger"),
+            rich_button(f"⬅️ {small_caps('Dashboard')}", callback_data="adm_home", style="primary"),
+        ],
+    ]
+    return title, body, t_hdr, t_rows, quote_h, act_btns, ctl_btns
 
 
 async def _build_api_manager_view():
     api = get_api_status_snapshot()
     source_txt = "Custom Override (MongoDB)" if api["is_override"] else ("Default (.env)" if api["source"] == "env" else "Not Configured")
-    title = f"🔑 {small_caps('music api manager')}"
-    body = (
-        f"<b>Active API</b>\n"
-        f"• Source : <code>{html.escape(source_txt)}</code>\n"
-        f"• URL : <code>{html.escape(str(api['active_url']))}</code>\n"
-        f"• Key : <code>{html.escape(str(api['active_key_masked']))}</code>\n\n"
-        f"<b>.env Defaults (Reset Target)</b>\n"
-        f"• URL : <code>{html.escape(str(api['env_url']))}</code>\n"
-        f"• Key : <code>{html.escape(str(api['env_key_masked']))}</code>\n\n"
-        f"Switch the extraction & autoplay API live with zero restart. "
-        f"Keys sent in DM are automatically deleted right after saving."
-    )
-    buttons = [
+    title = f"🔑 {sans_bold('Music API Manager')}"
+    body = f"<i>{sans_bold_italic('Live Switcher')} — {small_caps('Zero restart extraction & autoplay API')}</i>"
+    table_headers = [small_caps("Setting"), small_caps("Value")]
+    table_rows = [
+        (f"📦 {small_caps('Source')}", f"<b>{html.escape(source_txt)}</b>"),
+        (f"🌐 {small_caps('Active URL')}", f"<code>{html.escape(str(api['active_url']))}</code>"),
+        (f"🛡 {small_caps('Active Key')}", f"<code>{html.escape(str(api['active_key_masked']))}</code>"),
+        (f"♻ {small_caps('.env URL')}", f"<code>{html.escape(str(api['env_url']))}</code>"),
+        (f"🔐 {small_caps('.env Key')}", f"<code>{html.escape(str(api['env_key_masked']))}</code>"),
+    ]
+    quote_html = "Keys sent in DM are automatically deleted right after saving."
+    action_buttons = [
         [
-            rich_button("✨ Set New API", callback_data="adm_api_set", style="success"),
-            rich_button("♻ Reset API (.env)", callback_data="adm_api_reset", style="danger"),
-        ],
-        [
-            rich_button("🩺 Test Active API", callback_data="adm_api_probe", style="primary"),
-        ],
-        [
-            rich_button("⬅ Back to Admin", callback_data="adm_home", style="primary"),
+            rich_button(f"✨ {small_caps('Set New API')}", callback_data="adm_api_set", style="success"),
+            rich_button(f"♻ {small_caps('Reset (.env)')}", callback_data="adm_api_reset", style="danger"),
         ],
     ]
-    return title, body, buttons
+    control_buttons = [
+        [
+            rich_button(f"🩺 {small_caps('Test API')}", callback_data="adm_api_probe", style="primary"),
+            rich_button(f"⬅ {small_caps('Dashboard')}", callback_data="adm_home", style="primary"),
+        ],
+    ]
+    return title, body, table_headers, table_rows, quote_html, action_buttons, control_buttons
 
 
 async def _build_auto_dm_view():
@@ -148,44 +209,47 @@ async def _build_auto_dm_view():
     btn_lines = []
     for idx, b in enumerate(custom_btns, start=1):
         btn_lines.append(
-            f"{idx}. <b>{html.escape(b['title'])}</b> [{b['style']}] → <code>{html.escape(b['url'][:48])}</code>"
+            f"{idx}. <b>{html.escape(b['title'])}</b> [{b['style']}] → <code>{html.escape(b['url'][:40])}</code>"
         )
-    btn_section = "\n".join(btn_lines) if btn_lines else "<i>No custom buttons added yet.</i>"
+    btn_note = "\n".join(btn_lines) if btn_lines else "<i>No custom buttons added yet. Row 1 is always Add Me To Group.</i>"
 
-    title = f"📨 {small_caps('join-request auto-dm panel')}"
-    body = (
-        f"• Status : <b>{status_txt}</b>\n"
-        f"• Pending Queue : <code>{st['pending_queue']}</code>\n"
-        f"• Cooldown Guard : <code>{st['cooldown_label']}</code>\n"
-        f"• Reached Users : <code>{st['reached_users']}</code>\n"
-        f"• Unreachable / Blocked : <code>{st['blocked_users']}</code>\n\n"
-        f"<b>Custom Link Buttons ({len(custom_btns)})</b>\n"
-        f"{btn_section}\n\n"
-        f"<i>Row 1 is always</i> <b>➕ Add Me To Group</b> <i>(no referral button).</i>"
-    )
-    buttons = [
+    title = f"📨 {sans_bold('Auto-DM Panel')}"
+    body = f"<i>{sans_bold_italic('Join Requests')} — {small_caps('Automated frosted-glass welcome card')}</i>"
+    table_headers = [small_caps("Metric"), small_caps("Status")]
+    table_rows = [
+        (f"🟢 {small_caps('Status')}" if st["enabled"] else f"🔴 {small_caps('Status')}", f"<b>{status_txt}</b>"),
+        (f"⏳ {small_caps('Pending Queue')}", f"<code>{st['pending_queue']}</code>"),
+        (f"⏱ {small_caps('Cooldown')}", f"<code>{st['cooldown_label']}</code>"),
+        (f"✅ {small_caps('Reached')}", f"<code>{st['reached_users']}</code>"),
+        (f"🚫 {small_caps('Blocked')}", f"<code>{st['blocked_users']}</code>"),
+        (f"🔗 {small_caps('Custom Buttons')}", f"<b>{len(custom_btns)}</b>"),
+    ]
+    quote_html = btn_note
+    action_buttons = [
         [
             rich_button(
-                f"Auto-DM: {'ON' if st['enabled'] else 'OFF'}",
+                small_caps(f"Auto-DM: {'ON' if st['enabled'] else 'OFF'}"),
                 callback_data="adm_dm_toggle",
                 style="success" if st["enabled"] else "danger",
             ),
             rich_button(
-                f"Cooldown: {st['cooldown_label']}",
+                small_caps(f"Cooldown: {st['cooldown_label']}"),
                 callback_data="adm_dm_cd_menu",
                 style="primary",
             ),
         ],
+    ]
+    control_buttons = [
         [
-            rich_button("➕ Add Custom Button", callback_data="adm_dm_btn_add", style="success"),
-            rich_button(f"🗑 Manage ({len(custom_btns)})", callback_data="adm_dm_btn_list", style="danger"),
+            rich_button(f"➕ {small_caps('Add Button')}", callback_data="adm_dm_btn_add", style="success"),
+            rich_button(f"🗑 {small_caps(f'Manage ({len(custom_btns)})')}", callback_data="adm_dm_btn_list", style="danger"),
         ],
         [
-            rich_button("🔄 Refresh", callback_data="adm_dm", style="primary"),
-            rich_button("⬅ Admin Panel", callback_data="adm_home", style="primary"),
+            rich_button(f"🔄 {small_caps('Refresh')}", callback_data="adm_dm", style="primary"),
+            rich_button(f"⬅ {small_caps('Dashboard')}", callback_data="adm_home", style="primary"),
         ],
     ]
-    return title, body, buttons
+    return title, body, table_headers, table_rows, quote_html, action_buttons, control_buttons
 
 
 async def _build_cooldown_menu_view():
@@ -283,7 +347,10 @@ async def cmd_admin_panel(client, message: Message):
     if not _is_admin_user(uid):
         return await message.reply_text("⛔ This command is restricted to Owner and Sudo users.")
     clear_admin_pending_state(uid)
-    title, body, t_hdr, t_rows, quote_h, buttons = await _build_admin_home_view(uid)
+    vid = await get_dashboard_video()
+    hero_id = vid["file_id"] if (vid.get("file_id") and vid.get("enabled")) else ""
+    hero_kind = str(vid.get("kind") or "video")
+    title, body, t_hdr, t_rows, quote_h, act_btns, ctl_btns = await _build_admin_home_view(uid)
     await send_rich_panel(
         message.chat.id,
         title=title,
@@ -291,8 +358,11 @@ async def cmd_admin_panel(client, message: Message):
         table_headers=t_hdr,
         table_rows=t_rows,
         quote_html=quote_h,
-        buttons=buttons,
-        typing_effect=True,
+        action_buttons=act_btns,
+        control_buttons=ctl_btns,
+        hero_video_file_id=hero_id,
+        hero_video_kind=hero_kind,
+        typing_effect=not bool(hero_id),
         fallback_client=client,
     )
 
@@ -303,12 +373,16 @@ async def cmd_auto_dm_panel(client, message: Message):
     if not _is_admin_user(uid):
         return await message.reply_text("⛔ This command is restricted to Owner and Sudo users.")
     clear_admin_pending_state(uid)
-    title, body, buttons = await _build_auto_dm_view()
+    title, body, t_hdr, t_rows, quote_h, act_btns, ctl_btns = await _build_auto_dm_view()
     await send_rich_panel(
         message.chat.id,
         title=title,
         body_html=body,
-        buttons=buttons,
+        table_headers=t_hdr,
+        table_rows=t_rows,
+        quote_html=quote_h,
+        action_buttons=act_btns,
+        control_buttons=ctl_btns,
         typing_effect=True,
         fallback_client=client,
     )
@@ -340,7 +414,7 @@ async def cb_admin_router(client, query: CallbackQuery):
     if data == "adm_home":
         clear_admin_pending_state(uid)
         await query.answer()
-        t, b, t_hdr, t_rows, quote_h, btns = await _build_admin_home_view(uid)
+        t, b, t_hdr, t_rows, quote_h, act_btns, ctl_btns = await _build_admin_home_view(uid)
         return await edit_rich_panel(
             chat_id,
             msg_id,
@@ -349,14 +423,25 @@ async def cb_admin_router(client, query: CallbackQuery):
             table_headers=t_hdr,
             table_rows=t_rows,
             quote_html=quote_h,
-            buttons=btns,
+            action_buttons=act_btns,
+            control_buttons=ctl_btns,
         )
 
     if data == "adm_api":
         clear_admin_pending_state(uid)
         await query.answer()
-        t, b, btns = await _build_api_manager_view()
-        return await edit_rich_panel(chat_id, msg_id, title=t, body_html=b, buttons=btns)
+        t, b, t_hdr, t_rows, quote_h, act_btns, ctl_btns = await _build_api_manager_view()
+        return await edit_rich_panel(
+            chat_id,
+            msg_id,
+            title=t,
+            body_html=b,
+            table_headers=t_hdr,
+            table_rows=t_rows,
+            quote_html=quote_h,
+            action_buttons=act_btns,
+            control_buttons=ctl_btns,
+        )
 
     if data == "adm_api_set":
         _PENDING_ACTION[int(uid)] = {"step": "api_url"}
@@ -377,8 +462,18 @@ async def cb_admin_router(client, query: CallbackQuery):
         clear_admin_pending_state(uid)
         await reset_api_config_to_env()
         await query.answer("API reset to .env defaults!", show_alert=True)
-        t, b, btns = await _build_api_manager_view()
-        return await edit_rich_panel(chat_id, msg_id, title=t, body_html=b, buttons=btns)
+        t, b, t_hdr, t_rows, quote_h, act_btns, ctl_btns = await _build_api_manager_view()
+        return await edit_rich_panel(
+            chat_id,
+            msg_id,
+            title=t,
+            body_html=b,
+            table_headers=t_hdr,
+            table_rows=t_rows,
+            quote_html=quote_h,
+            action_buttons=act_btns,
+            control_buttons=ctl_btns,
+        )
 
     if data == "adm_api_probe":
         api = get_api_status_snapshot()
@@ -397,15 +492,35 @@ async def cb_admin_router(client, query: CallbackQuery):
     if data == "adm_dm":
         clear_admin_pending_state(uid)
         await query.answer()
-        t, b, btns = await _build_auto_dm_view()
-        return await edit_rich_panel(chat_id, msg_id, title=t, body_html=b, buttons=btns)
+        t, b, t_hdr, t_rows, quote_h, act_btns, ctl_btns = await _build_auto_dm_view()
+        return await edit_rich_panel(
+            chat_id,
+            msg_id,
+            title=t,
+            body_html=b,
+            table_headers=t_hdr,
+            table_rows=t_rows,
+            quote_html=quote_h,
+            action_buttons=act_btns,
+            control_buttons=ctl_btns,
+        )
 
     if data == "adm_dm_toggle":
         st = await get_auto_dm_stats()
         await set_auto_dm_enabled(not st["enabled"])
         await query.answer(f"Auto-DM turned {'OFF' if st['enabled'] else 'ON'}!")
-        t, b, btns = await _build_auto_dm_view()
-        return await edit_rich_panel(chat_id, msg_id, title=t, body_html=b, buttons=btns)
+        t, b, t_hdr, t_rows, quote_h, act_btns, ctl_btns = await _build_auto_dm_view()
+        return await edit_rich_panel(
+            chat_id,
+            msg_id,
+            title=t,
+            body_html=b,
+            table_headers=t_hdr,
+            table_rows=t_rows,
+            quote_html=quote_h,
+            action_buttons=act_btns,
+            control_buttons=ctl_btns,
+        )
 
     if data == "adm_dm_cd_menu":
         await query.answer()
@@ -458,6 +573,47 @@ async def cb_admin_router(client, query: CallbackQuery):
         await query.answer()
         t, b, btns = _build_links_intro_view()
         return await edit_rich_panel(chat_id, msg_id, title=t, body_html=b, buttons=btns)
+
+    if data == "adm_video":
+        clear_admin_pending_state(uid)
+        await query.answer()
+        t, b, t_hdr, t_rows, q_h, act, ctl = await _build_video_menu_view()
+        return await edit_rich_panel(
+            chat_id, msg_id, title=t, body_html=b, table_headers=t_hdr,
+            table_rows=t_rows, quote_html=q_h, action_buttons=act, control_buttons=ctl,
+        )
+
+    if data == "adm_video_upload":
+        _PENDING_ACTION[int(uid)] = {"step": "dashboard_video"}
+        await query.answer()
+        return await edit_rich_panel(
+            chat_id,
+            msg_id,
+            title=f"📤 {sans_bold('Upload Dashboard Video / GIF')}",
+            body_html="Send any <b>MP4 video</b> or <b>GIF / Animation</b> in DM right now.\n<i>It will be saved as the Admin Dashboard hero media.</i>",
+            buttons=[[rich_button("❌ Cancel", callback_data="adm_video", style="danger")]],
+        )
+
+    if data == "adm_video_toggle":
+        vid = await get_dashboard_video()
+        if not vid.get("file_id"):
+            return await query.answer("Upload a video or GIF first!", show_alert=True)
+        updated = await toggle_dashboard_video()
+        await query.answer(f"Dashboard video turned {'ON' if updated['enabled'] else 'OFF'}!")
+        t, b, t_hdr, t_rows, q_h, act, ctl = await _build_video_menu_view()
+        return await edit_rich_panel(
+            chat_id, msg_id, title=t, body_html=b, table_headers=t_hdr,
+            table_rows=t_rows, quote_html=q_h, action_buttons=act, control_buttons=ctl,
+        )
+
+    if data == "adm_video_clear":
+        await clear_dashboard_video()
+        await query.answer("Dashboard video removed!", show_alert=True)
+        t, b, t_hdr, t_rows, q_h, act, ctl = await _build_video_menu_view()
+        return await edit_rich_panel(
+            chat_id, msg_id, title=t, body_html=b, table_headers=t_hdr,
+            table_rows=t_rows, quote_html=q_h, action_buttons=act, control_buttons=ctl,
+        )
 
     await query.answer()
 
@@ -525,13 +681,17 @@ async def admin_panel_text_input(client, message: Message):
             await message.stop_propagation()
             return
         probe_ok, probe_msg = await probe_api_health(saved_url, "" if text.lower() in ("none", "off", "empty", "-") else text)
-        t, b, btns = await _build_api_manager_view()
+        _t, b, t_hdr, t_rows, quote_h, act_btns, ctl_btns = await _build_api_manager_view()
         probe_note = f"✅ Health check: <code>{html.escape(probe_msg)}</code>" if probe_ok else f"⚠️ Health check: <code>{html.escape(probe_msg)}</code> (saved anyway)"
         await send_rich_panel(
             message.chat.id,
-            title=f"✅ {small_caps('new api activated live!')}",
-            body_html=f"{probe_note}\n\n{b}",
-            buttons=btns,
+            title=f"✅ {sans_bold('New API Activated Live!')}",
+            body_html=f"{probe_note}\n{b}",
+            table_headers=t_hdr,
+            table_rows=t_rows,
+            quote_html=quote_h,
+            action_buttons=act_btns,
+            control_buttons=ctl_btns,
             fallback_client=client,
         )
         await message.stop_propagation()
@@ -553,13 +713,54 @@ async def admin_panel_text_input(client, message: Message):
             await message.stop_propagation()
             return
         clear_admin_pending_state(uid)
-        t, b, btns = await _build_auto_dm_view()
+        _t, b, t_hdr, t_rows, quote_h, act_btns, ctl_btns = await _build_auto_dm_view()
         await send_rich_panel(
             message.chat.id,
-            title=f"✅ {small_caps('custom button added')}",
-            body_html=f"{html.escape(msg)}\n\n{b}",
-            buttons=btns,
+            title=f"✅ {sans_bold('Custom Button Added')}",
+            body_html=f"{html.escape(msg)}\n{b}",
+            table_headers=t_hdr,
+            table_rows=t_rows,
+            quote_html=quote_h,
+            action_buttons=act_btns,
+            control_buttons=ctl_btns,
             fallback_client=client,
         )
         await message.stop_propagation()
         return
+
+
+# ---------------------------------------------------------------------------
+# Private DM Video / GIF Upload Interceptor (Dashboard Hero Video)
+# ---------------------------------------------------------------------------
+
+@app.on_message(filters.private & (filters.video | filters.animation), group=-3)
+async def admin_panel_video_input(client, message: Message):
+    if not message.from_user:
+        return
+    uid = int(message.from_user.id)
+    state = _PENDING_ACTION.get(uid)
+    if not state or state.get("step") != "dashboard_video" or not _is_admin_user(uid):
+        return
+
+    media = message.animation or message.video
+    if not media or not getattr(media, "file_id", None):
+        return
+    kind = "animation" if message.animation else "video"
+    clear_admin_pending_state(uid)
+    await set_dashboard_video(str(media.file_id), kind=kind, enabled=True)
+
+    t, b, t_hdr, t_rows, q_h, act, ctl = await _build_video_menu_view()
+    await send_rich_panel(
+        message.chat.id,
+        title=f"✅ {sans_bold('Dashboard Video Saved!')}",
+        body_html=b,
+        table_headers=t_hdr,
+        table_rows=t_rows,
+        quote_html=q_h,
+        action_buttons=act,
+        control_buttons=ctl,
+        hero_video_file_id=str(media.file_id),
+        hero_video_kind=kind,
+        fallback_client=client,
+    )
+    await message.stop_propagation()

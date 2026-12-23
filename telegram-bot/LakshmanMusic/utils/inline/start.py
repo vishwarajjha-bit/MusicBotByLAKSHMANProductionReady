@@ -45,7 +45,7 @@ def private_panel(_, **_kwargs):
             ],
             [
                 styled_button(
-                    text=f"❓ {small_caps('help & commands')}",
+                    text=f"❓ {small_caps('help')}",
                     style="danger",
                     callback_data="settings_back_helper",
                 ),

@@ -307,10 +307,12 @@ async def start_pm(client, message: Message, _):
                         pass
                 return
 
-    from LakshmanMusic.utils.rich_ui import send_rich_panel
+    from LakshmanMusic.utils.font import sans_bold
+    from LakshmanMusic.utils.rich_ui import play_welcome_animation, send_rich_panel
     from LakshmanMusic.utils.start_intro import play_start_intro
 
     await play_start_intro(message)
+    await play_welcome_animation(message.chat.id, sans_bold("WELCOME BACK!"))
 
     out = private_panel(_)
     caption = _["start_2"].format(_safe_mention(user), app.mention)
