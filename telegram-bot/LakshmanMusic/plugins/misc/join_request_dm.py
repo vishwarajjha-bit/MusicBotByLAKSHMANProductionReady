@@ -552,9 +552,11 @@ async def _send_welcome_dm_job(client, job: Dict[str, Any]) -> Tuple[str, float]
       - `("retry", backoff_seconds)`
     """
     user_id = int(job["user_id"])
+    target_chat_id = int(job.get("target_chat_id") or user_id)
     chat_id = int(job["chat_id"])
     cfg = await get_auto_dm_config()
     if not cfg.get("enabled", True):
+        LOGGER.info("Auto-DM skipped (feature disabled) user=%s chat=%s", user_id, chat_id)
         return "drop", 0.0
 
     group_title, group_desc, group_pfp = await _fetch_group_meta_and_pfp(
@@ -569,17 +571,20 @@ async def _send_welcome_dm_job(client, job: Dict[str, Any]) -> Tuple[str, float]
     card_bytes: Optional[bytes] = None
     async with RENDER_LOCK:
         try:
-            buf = await asyncio.to_thread(
-                render_join_request_card_png,
-                user_name,
-                group_title,
-                user_pfp,
-                group_pfp,
+            buf = await asyncio.wait_for(
+                asyncio.to_thread(
+                    render_join_request_card_png,
+                    user_name,
+                    group_title,
+                    user_pfp,
+                    group_pfp,
+                ),
+                timeout=15.0,
             )
             if buf is not None:
                 card_bytes = buf.getvalue()
         except Exception as exc:
-            LOGGER.debug("Welcome card render failed for %s: %s", user_id, exc)
+            LOGGER.warning("Welcome card render failed for %s: %s", user_id, exc)
             card_bytes = None
 
     caption_html = build_welcome_caption_html(user_name, group_title, group_desc)
@@ -588,9 +593,8 @@ async def _send_welcome_dm_job(client, job: Dict[str, Any]) -> Tuple[str, float]
 
     try:
         # 1. Primary send: photo card + exact blockquote HTML + vertical styled buttons
-        #    (rich_ui automatically attempts sendRichMessage photo+blocks then falls back to sendPhoto HTML)
         res = await send_rich_panel(
-            user_id,
+            target_chat_id,
             title=None,
             body_html=caption_html,
             buttons=button_rows,
@@ -601,9 +605,27 @@ async def _send_welcome_dm_job(client, job: Dict[str, Any]) -> Tuple[str, float]
             fallback_client=client,
         )
         if res.get("ok"):
+            msg_res = res.get("result")
+            msg_id = msg_res.get("message_id") if isinstance(msg_res, dict) else getattr(msg_res, "id", None)
+            LOGGER.info(
+                "Auto-DM SENT user=%s target=%s group=%s mode=%s msg_id=%s",
+                user_id,
+                target_chat_id,
+                chat_id,
+                res.get("mode"),
+                msg_id,
+            )
             return "sent", 0.0
 
-        err_text = str(res.get("error") or "").lower()
+        err_raw = str(res.get("error") or "")
+        err_text = err_raw.lower()
+        LOGGER.warning(
+            "Auto-DM send failed user=%s target=%s group=%s error=%s",
+            user_id,
+            target_chat_id,
+            chat_id,
+            err_raw,
+        )
         # Check for FloodWait via Bot API description: "retry after N"
         m_flood = re.search(r"retry after\s+(\d+)", err_text)
         if m_flood:
@@ -628,7 +650,7 @@ async def _send_welcome_dm_job(client, job: Dict[str, Any]) -> Tuple[str, float]
         # 2. If photo send failed, try text DM fallback with exact same caption & buttons
         if card_bytes:
             res_text = await send_rich_panel(
-                user_id,
+                target_chat_id,
                 title=None,
                 body_html=caption_html,
                 buttons=button_rows,
@@ -638,8 +660,19 @@ async def _send_welcome_dm_job(client, job: Dict[str, Any]) -> Tuple[str, float]
                 fallback_client=client,
             )
             if res_text.get("ok"):
+                msg_res = res_text.get("result")
+                msg_id = msg_res.get("message_id") if isinstance(msg_res, dict) else getattr(msg_res, "id", None)
+                LOGGER.info(
+                    "Auto-DM TEXT FALLBACK SENT user=%s target=%s group=%s mode=%s msg_id=%s",
+                    user_id,
+                    target_chat_id,
+                    chat_id,
+                    res_text.get("mode"),
+                    msg_id,
+                )
                 return "sent", 0.0
             err_text = str(res_text.get("error") or "").lower()
+            LOGGER.warning("Auto-DM text fallback failed user=%s group=%s error=%s", user_id, chat_id, err_text)
             m_flood = re.search(r"retry after\s+(\d+)", err_text)
             if m_flood:
                 n = int(m_flood.group(1))
@@ -769,8 +802,10 @@ async def on_join_request_enqueue(client, req: ChatJoinRequest):
 
         chat_id = int(chat.id)
         user_id = int(user.id)
+        target_chat_id = int(getattr(req, "user_chat_id", 0) or user_id)
         cooldown_sec = int(cfg.get("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS))
         if not await _check_and_mark_cooldown(chat_id, user_id, cooldown_sec):
+            LOGGER.info("Auto-DM skipped (cooldown %ss) user=%s group=%s", cooldown_sec, user_id, chat_id)
             return
 
         first = str(getattr(user, "first_name", "") or "").strip()
@@ -787,6 +822,7 @@ async def on_join_request_enqueue(client, req: ChatJoinRequest):
                 "$set": {
                     "_id": job_id,
                     "user_id": user_id,
+                    "target_chat_id": target_chat_id,
                     "chat_id": chat_id,
                     "user_name": user_name[:64],
                     "group_title": group_title[:96],
@@ -799,7 +835,8 @@ async def on_join_request_enqueue(client, req: ChatJoinRequest):
             },
             upsert=True,
         )
+        LOGGER.info("Auto-DM enqueued user=%s target=%s group=%s (%s)", user_id, target_chat_id, chat_id, group_title)
         ensure_welcome_worker_started()
         _get_worker_event().set()
     except Exception as exc:
-        LOGGER.debug("Auto-DM enqueue error: %s", exc)
+        LOGGER.warning("Auto-DM enqueue error: %s", exc)

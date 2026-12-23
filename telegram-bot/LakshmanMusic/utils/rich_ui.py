@@ -39,6 +39,23 @@ _HREF_UNQUOTED_RE = re.compile(r'<a(\s+[^>]*?\bhref=)([^"\'>\s]+)', re.IGNORECAS
 _RICH_SUPPORTED: Optional[bool] = None
 _STYLE_SUPPORTED: Optional[bool] = None
 
+_PERMANENT_PEER_ERRORS = (
+    "bot was blocked",
+    "user is deactivated",
+    "user_is_blocked",
+    "peer_id_invalid",
+    "chat not found",
+    "bot can't initiate conversation",
+    "input_user_deactivated",
+    "forbidden",
+    "have no rights to send",
+)
+
+
+def _is_permanent_peer_error(err_desc: str) -> bool:
+    low = str(err_desc or "").lower()
+    return any(marker in low for marker in _PERMANENT_PEER_ERRORS)
+
 
 def _normalize_bot_api_html(text: str) -> str:
     """Quote unquoted Pyrogram `<a href=tg://user?id=...>` links for strict Bot API HTML parser."""
@@ -595,8 +612,11 @@ async def send_rich_panel(
         )
         if ok:
             return {"ok": True, "mode": "photo_html", "result": data.get("result")}
-        LOGGER.warning("sendPhoto multipart failed: %s", data.get("description") or data)
-        if reply_markup and "style" in str(data.get("description") or "").lower():
+        err_desc = str(data.get("description") or data)
+        LOGGER.warning("sendPhoto multipart failed (chat=%s): %s", chat_id, err_desc)
+        if _is_permanent_peer_error(err_desc):
+            return {"ok": False, "error": err_desc}
+        if reply_markup and "style" in err_desc.lower():
             form_data["reply_markup"] = json.dumps({"inline_keyboard": _strip_button_styles(btn_rows)})
             ok, data = await _bot_api_post_multipart(
                 "sendPhoto",
@@ -605,6 +625,9 @@ async def send_rich_panel(
             )
             if ok:
                 return {"ok": True, "mode": "photo_html_plain_btn", "result": data.get("result")}
+            err_desc2 = str(data.get("description") or data)
+            if _is_permanent_peer_error(err_desc2):
+                return {"ok": False, "error": err_desc2}
 
     elif photo_url and str(photo_url).startswith(("http://", "https://")):
         reply_markup = {"inline_keyboard": btn_rows} if btn_rows else None
@@ -665,8 +688,11 @@ async def send_rich_panel(
         if ok:
             _RICH_SUPPORTED = True
             return {"ok": True, "mode": "rich_html", "result": data.get("result")}
-        err_low = str(data.get("description") or "").lower()
-        LOGGER.warning("sendRichMessage (rich_html) rejected: %s", data.get("description") or data)
+        err_desc = str(data.get("description") or data)
+        err_low = err_desc.lower()
+        LOGGER.warning("sendRichMessage (rich_html) rejected (chat=%s): %s", chat_id, err_desc)
+        if _is_permanent_peer_error(err_low):
+            return {"ok": False, "error": err_desc}
         if hero_video_file_id and "method not found" not in err_low:
             # Retry Rich HTML without inline video tag; send video right above if rejected
             rich_no_vid = _build_rich_html(
@@ -688,7 +714,10 @@ async def send_rich_panel(
             if ok2:
                 _RICH_SUPPORTED = True
                 return {"ok": True, "mode": "rich_html_no_video", "result": data2.get("result")}
-        if "method not found" in err_low or "not found" in err_low:
+            err2 = str(data2.get("description") or data2)
+            if _is_permanent_peer_error(err2):
+                return {"ok": False, "error": err2}
+        if "method not found" in err_low:
             _RICH_SUPPORTED = False
 
     # 2b. Video/GIF caption fallback if hero_video_file_id is set and Rich HTML wasn't used
@@ -734,7 +763,10 @@ async def send_rich_panel(
             _STYLE_SUPPORTED = True
         return {"ok": True, "mode": "html", "result": data.get("result")}
 
-    err_low = str(data.get("description") or "").lower()
+    err_desc = str(data.get("description") or data)
+    err_low = err_desc.lower()
+    if _is_permanent_peer_error(err_low):
+        return {"ok": False, "error": err_desc}
     if btn_rows and ("style" in err_low or "button" in err_low):
         _STYLE_SUPPORTED = False
         text_payload["reply_markup"] = {"inline_keyboard": _strip_button_styles(btn_rows)}

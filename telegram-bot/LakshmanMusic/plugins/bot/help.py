@@ -35,9 +35,12 @@ def _is_owner_or_sudo(user) -> bool:
 @app.on_message(filters.command(["help"]) & filters.private & ~BANNED_USERS)
 @app.on_callback_query(filters.regex("settings_back_helper") & ~BANNED_USERS)
 async def helper_private(client: app, update: types.Message | types.CallbackQuery):
+    from LakshmanMusic.utils.font import sans_bold, small_caps
     from LakshmanMusic.utils.owner_links import get_safe_support_url
+    from LakshmanMusic.utils.rich_ui import edit_rich_panel, send_rich_panel
 
     is_callback = isinstance(update, types.CallbackQuery)
+    is_sudo = _is_owner_or_sudo(update.from_user)
     if is_callback:
         try:
             await update.answer()
@@ -46,60 +49,87 @@ async def helper_private(client: app, update: types.Message | types.CallbackQuer
         chat_id = update.message.chat.id
         language = await get_lang(chat_id)
         _ = get_string(language)
-        keyboard = help_pannel(_, True, is_sudo=_is_owner_or_sudo(update.from_user))
-        try:
-            await update.edit_message_text(
-                _["help_1"].format(get_safe_support_url(app.username)),
-                reply_markup=keyboard,
-            )
-        except MessageNotModified:
-            pass
+        keyboard = help_pannel(_, True, is_sudo=is_sudo)
+        body = _["help_1"].format(get_safe_support_url(app.username))
+        res = await edit_rich_panel(
+            chat_id,
+            update.message.id,
+            title=f"❓ {sans_bold('HELP CENTER')}",
+            body_html=body,
+            table_headers=[small_caps("Section"), small_caps("Access")],
+            table_rows=[
+                (f"🎵 {small_caps('Music & Playback')}", f"<b>{small_caps('All Users')}</b>"),
+                (f"🎛 {small_caps('Group Controls')}", f"<b>{small_caps('Admins')}</b>"),
+                (f"📘 {small_caps('Guide (TXT & PDF)')}", f"<b>{small_caps('Available')}</b>"),
+            ],
+            quote_html=f"💡 {small_caps('Tap any button below to open its commands.')}",
+            action_buttons=keyboard.inline_keyboard,
+            heading_level=1,
+        )
+        if not res.get("ok"):
+            try:
+                await update.edit_message_text(body, reply_markup=keyboard)
+            except MessageNotModified:
+                pass
     else:
-        from LakshmanMusic.utils.rich_ui import send_rich_panel
-
         try:
             await update.delete()
         except Exception:
             pass
         language = await get_lang(update.chat.id)
         _ = get_string(language)
-        keyboard = help_pannel(_, is_sudo=_is_owner_or_sudo(update.from_user))
-        cap = _["help_1"].format(get_safe_support_url(app.username))
+        keyboard = help_pannel(_, is_sudo=is_sudo)
+        body = _["help_1"].format(get_safe_support_url(app.username))
         res = await send_rich_panel(
             update.chat.id,
-            title=None,
-            body_html=cap,
-            buttons=keyboard.inline_keyboard,
-            photo_url=START_IMG_URL,
-            typing_effect=True,
+            title=f"❓ {sans_bold('HELP CENTER')}",
+            body_html=body,
+            table_headers=[small_caps("Section"), small_caps("Access")],
+            table_rows=[
+                (f"🎵 {small_caps('Music & Playback')}", f"<b>{small_caps('All Users')}</b>"),
+                (f"🎛 {small_caps('Group Controls')}", f"<b>{small_caps('Admins')}</b>"),
+                (f"📘 {small_caps('Guide (TXT & PDF)')}", f"<b>{small_caps('Available')}</b>"),
+            ],
+            quote_html=f"💡 {small_caps('Tap any button below to open its commands.')}",
+            action_buttons=keyboard.inline_keyboard,
+            heading_level=1,
+            typing_effect=False,
             fallback_client=client,
         )
         if not res.get("ok"):
-            try:
-                await update.reply_photo(
-                    photo=START_IMG_URL,
-                    caption=cap,
-                    reply_markup=keyboard,
-                )
-            except Exception:
-                await update.reply_text(
-                    text=cap,
-                    reply_markup=keyboard,
-                    disable_web_page_preview=True,
-                )
+            await update.reply_text(
+                text=body,
+                reply_markup=keyboard,
+                disable_web_page_preview=True,
+            )
 
 
 @app.on_message(filters.command(["help"]) & filters.group & ~BANNED_USERS)
 @LanguageStart
 async def help_com_group(client, message: Message, _):
+    from LakshmanMusic.utils.font import sans_bold, small_caps
+    from LakshmanMusic.utils.rich_ui import send_rich_panel
+
     keyboard = private_help_panel(_)
-    await message.reply_text(_["help_2"], reply_markup=InlineKeyboardMarkup(keyboard))
+    res = await send_rich_panel(
+        message.chat.id,
+        title=f"❓ {sans_bold('HELP DESK')}",
+        body_html=_["help_2"],
+        quote_html=f"💡 {small_caps('Opens the full Rich Help Center in your DM.')}",
+        action_buttons=keyboard,
+        heading_level=2,
+        fallback_client=client,
+    )
+    if not res.get("ok"):
+        await message.reply_text(_["help_2"], reply_markup=InlineKeyboardMarkup(keyboard))
 
 
 @app.on_callback_query(filters.regex("help_callback") & ~BANNED_USERS)
 @languageCB
 async def helper_cb(client, CallbackQuery, _):
     from LakshmanMusic.utils.bot_i18n import get_localized_help_page
+    from LakshmanMusic.utils.font import sans_bold
+    from LakshmanMusic.utils.rich_ui import edit_rich_panel
 
     callback_data = CallbackQuery.data.strip()
     cb = callback_data.split(None, 1)[1]
@@ -128,10 +158,19 @@ async def helper_cb(client, CallbackQuery, _):
     }
     if cb in page_map:
         localized = get_localized_help_page(lang, cb, page_map[cb])
-        try:
-            await CallbackQuery.edit_message_text(localized, reply_markup=keyboard)
-        except MessageNotModified:
-            pass
+        res = await edit_rich_panel(
+            CallbackQuery.message.chat.id,
+            CallbackQuery.message.id,
+            title=f"📖 {sans_bold('COMMANDS GUIDE')}",
+            body_html=localized,
+            control_buttons=keyboard.inline_keyboard,
+            heading_level=2,
+        )
+        if not res.get("ok"):
+            try:
+                await CallbackQuery.edit_message_text(localized, reply_markup=keyboard)
+            except MessageNotModified:
+                pass
 
 
 @app.on_callback_query(filters.regex("^help_full_guide$") & ~BANNED_USERS)

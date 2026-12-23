@@ -309,8 +309,8 @@ async def start_pm(client, message: Message, _):
 
     from LakshmanMusic.utils.dashboard_video import get_dashboard_video
     from LakshmanMusic.utils.database import get_active_chats
-    from LakshmanMusic.utils.font import sans_bold, sans_bold_italic, small_caps
-    from LakshmanMusic.utils.inline.start import private_panel_groups
+    from LakshmanMusic.utils.font import sans_bold
+    from LakshmanMusic.utils.inline.start import build_start_home_payload
     from LakshmanMusic.utils.rich_ui import play_welcome_animation, send_rich_panel
 
     await play_welcome_animation(
@@ -320,9 +320,6 @@ async def start_pm(client, message: Message, _):
     )
 
     is_sudo_user = bool(user and (int(user.id) == int(config.OWNER_ID) or int(user.id) in SUDOERS))
-    action_rows, control_rows = private_panel_groups(_, is_sudo=is_sudo_user)
-
-    bot_display = (getattr(app, "name", None) or "LakshmanMusic").strip()
     uptime_txt = get_readable_time(int(time.time() - _boot_))
     try:
         active_vc_count = len(await get_active_chats())
@@ -333,37 +330,18 @@ async def start_pm(client, message: Message, _):
     hero_id = vid["file_id"] if (vid.get("file_id") and vid.get("enabled")) else ""
     hero_kind = str(vid.get("kind") or "video")
 
-    title = f"🎵 {sans_bold(bot_display)} ✨"
-    body = (
-        f"<i>{sans_bold_italic('Voice Chat Music Player')} — "
-        f"{small_caps('Fast, HD audio & video streaming for Telegram groups & channels.')}</i>"
+    home = build_start_home_payload(
+        _,
+        user,
+        is_sudo=is_sudo_user,
+        uptime_txt=uptime_txt,
+        active_vc_count=active_vc_count,
+        hero_id=hero_id,
+        hero_kind=hero_kind,
     )
-    table_headers = [small_caps("Feature"), small_caps("Status")]
-    table_rows = [
-        (f"👋 {small_caps('Welcome')}", _safe_mention(user)),
-        (f"🎧 {small_caps('Streaming')}", f"<b>{small_caps('HD Audio & Video')}</b>"),
-        (f"🌐 {small_caps('Sources')}", f"<code>{small_caps('YT · Spotify · More')}</code>"),
-        (f"🎙 {small_caps('Active VCs')}", f"<b>{active_vc_count}</b>"),
-        (f"⏱ {small_caps('Uptime')}", f"<code>{html.escape(str(uptime_txt))}</code>"),
-        (f"🟢 {small_caps('Status')}", f"<b>{small_caps('Online')}</b>"),
-    ]
-    quote_html = (
-        f"💡 {small_caps('Add me to your group, start a Voice Chat & send')} "
-        f"<code>/play</code> {small_caps('to stream instantly!')}"
-    )
-
     res = await send_rich_panel(
         message.chat.id,
-        title=title,
-        body_html=body,
-        table_headers=table_headers,
-        table_rows=table_rows,
-        quote_html=quote_html,
-        action_buttons=action_rows,
-        control_buttons=control_rows,
-        hero_video_file_id=hero_id,
-        hero_video_kind=hero_kind,
-        heading_level=1,
+        **home,
         typing_effect=False,
         fallback_client=client,
     )
@@ -374,7 +352,7 @@ async def start_pm(client, message: Message, _):
             photo=config.START_IMG_URL,
             effect_id=random.choice(EFFECT_ID),
             caption=caption,
-            reply_markup=InlineKeyboardMarkup(action_rows + control_rows),
+            reply_markup=InlineKeyboardMarkup(home["action_buttons"] + home["control_buttons"]),
         )
     try:
         if await is_on_off(2) and user:
@@ -389,20 +367,49 @@ async def start_pm(client, message: Message, _):
 @app.on_message(filters.command(["start"]) & filters.group & ~BANNED_USERS)
 @LanguageStart
 async def start_gp(client, message: Message, _):
+    from LakshmanMusic.utils.database import get_active_chats
+    from LakshmanMusic.utils.font import sans_bold, sans_bold_italic, small_caps
+    from LakshmanMusic.utils.rich_ui import send_rich_panel
+
     out = start_panel(_)
-    uptime = int(time.time() - _boot_)
-    cap = _["start_1"].format(app.mention, get_readable_time(uptime))
-    await _reply_photo_safe(
-        message,
-        photo=config.START_IMG_URL,
-        caption=cap,
-        reply_markup=InlineKeyboardMarkup(out),
+    uptime = get_readable_time(int(time.time() - _boot_))
+    bot_display = (getattr(app, "name", None) or "LakshmanMusic").strip()
+    try:
+        vc_count = len(await get_active_chats())
+    except Exception:
+        vc_count = 0
+
+    res = await send_rich_panel(
+        message.chat.id,
+        title=f"🎵 {sans_bold(bot_display)} ✨",
+        body_html=f"<i>{sans_bold_italic('Voice Chat Music Player')} — {small_caps('Ready to stream in this group!')}</i>",
+        table_headers=[small_caps("Info"), small_caps("Value")],
+        table_rows=[
+            (f"🟢 {small_caps('Status')}", f"<b>{small_caps('Online')}</b>"),
+            (f"⏱ {small_caps('Uptime')}", f"<code>{html.escape(str(uptime))}</code>"),
+            (f"🎙 {small_caps('Active VCs')}", f"<b>{vc_count}</b>"),
+            (f"💬 {small_caps('Group')}", html.escape(str(message.chat.title or "Group"))),
+        ],
+        quote_html=f"💡 {small_caps('Start a Voice Chat & send')} <code>/play song</code> {small_caps('to listen together!')}",
+        action_buttons=out,
+        heading_level=1,
+        fallback_client=client,
     )
+    if not res.get("ok"):
+        cap = _["start_1"].format(app.mention, uptime)
+        await message.reply_text(
+            text=cap,
+            reply_markup=InlineKeyboardMarkup(out),
+            disable_web_page_preview=True,
+        )
     return await add_served_chat(message.chat.id)
 
 
 @app.on_message(filters.new_chat_members, group=-1)
 async def welcome(client, message: Message):
+    from LakshmanMusic.utils.font import sans_bold, sans_bold_italic, small_caps
+    from LakshmanMusic.utils.rich_ui import send_rich_panel
+
     for member in message.new_chat_members:
         try:
             language = await get_lang(message.chat.id)
@@ -433,17 +440,35 @@ async def welcome(client, message: Message):
                     if message.from_user and getattr(message.from_user, "first_name", None)
                     else (message.chat.title or "Admin")
                 )
+                bot_display = (getattr(app, "name", None) or "LakshmanMusic").strip()
+                chat_title = html.escape(str(message.chat.title or "Group"))
                 out = start_panel(_)
-                await _reply_photo_safe(
-                    message,
-                    photo=config.START_IMG_URL,
-                    caption=_["start_3"].format(
-                        html.escape(str(adder_name)),
-                        app.mention,
-                        html.escape(str(message.chat.title or "Group")),
-                        app.mention,
-                    ),
-                    reply_markup=InlineKeyboardMarkup(out),
+                res = await send_rich_panel(
+                    message.chat.id,
+                    title=f"🎉 {sans_bold('THANKS FOR ADDING ME!')}",
+                    body_html=f"<i>{sans_bold_italic(bot_display)} — {small_caps('HD Music & Video Streaming Bot')}</i>",
+                    table_headers=[small_caps("Detail"), small_caps("Info")],
+                    table_rows=[
+                        (f"👋 {small_caps('Added By')}", _safe_mention(message.from_user, fallback=str(adder_name))),
+                        (f"💬 {small_caps('Group')}", f"<b>{chat_title}</b>"),
+                        (f"🤖 {small_caps('Bot')}", app.mention),
+                        (f"🟢 {small_caps('Status')}", f"<b>{small_caps('Ready to Play')}</b>"),
+                    ],
+                    quote_html=f"💡 {small_caps('Start a Voice Chat & use')} <code>/play</code> {small_caps('to stream music instantly!')}",
+                    action_buttons=out,
+                    heading_level=1,
+                    fallback_client=client,
                 )
+                if not res.get("ok"):
+                    await message.reply_text(
+                        text=_["start_3"].format(
+                            html.escape(str(adder_name)),
+                            app.mention,
+                            chat_title,
+                            app.mention,
+                        ),
+                        reply_markup=InlineKeyboardMarkup(out),
+                        disable_web_page_preview=True,
+                    )
         except Exception as ex:
             print(ex)

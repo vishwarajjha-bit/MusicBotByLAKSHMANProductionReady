@@ -114,3 +114,60 @@ def private_panel_groups(_, is_sudo: bool = False):
 def private_panel(_, **_kwargs):
     action_rows, control_rows = private_panel_groups(_, is_sudo=False)
     return action_rows + control_rows
+
+
+def build_start_home_payload(
+    _,
+    user,
+    *,
+    is_sudo: bool = False,
+    uptime_txt: str = "0s",
+    active_vc_count: int = 0,
+    hero_id: str = "",
+    hero_kind: str = "video",
+):
+    """Single source of truth for the DM /start Rich HTML Table Dashboard."""
+    import html as _html
+
+    from LakshmanMusic.utils.font import sans_bold, sans_bold_italic
+
+    bot_display = (getattr(app, "name", None) or "LakshmanMusic").strip()
+    if user:
+        uid = getattr(user, "id", None)
+        raw_name = (getattr(user, "first_name", None) or getattr(user, "title", None) or "Friend").strip()
+        esc_name = _html.escape(raw_name or "Friend")
+        user_mention = f'<a href="tg://user?id={uid}">{esc_name}</a>' if uid else esc_name
+    else:
+        user_mention = "Friend"
+
+    action_rows, control_rows = private_panel_groups(_, is_sudo=is_sudo)
+    title = f"🎵 {sans_bold(bot_display)} ✨"
+    body = (
+        f"<i>{sans_bold_italic('Voice Chat Music Player')} — "
+        f"{small_caps('Fast, HD audio & video streaming for Telegram groups & channels.')}</i>"
+    )
+    table_headers = [small_caps("Feature"), small_caps("Status")]
+    table_rows = [
+        (f"👋 {small_caps('Welcome')}", user_mention),
+        (f"🎧 {small_caps('Streaming')}", f"<b>{small_caps('HD Audio & Video')}</b>"),
+        (f"🌐 {small_caps('Sources')}", f"<code>{small_caps('YT · Spotify · More')}</code>"),
+        (f"🎙 {small_caps('Active VCs')}", f"<b>{int(active_vc_count)}</b>"),
+        (f"⏱ {small_caps('Uptime')}", f"<code>{_html.escape(str(uptime_txt))}</code>"),
+        (f"🟢 {small_caps('Status')}", f"<b>{small_caps('Online')}</b>"),
+    ]
+    quote_html = (
+        f"💡 {small_caps('Add me to your group, start a Voice Chat & send')} "
+        f"<code>/play</code> {small_caps('to stream instantly!')}"
+    )
+    return {
+        "title": title,
+        "body_html": body,
+        "table_headers": table_headers,
+        "table_rows": table_rows,
+        "quote_html": quote_html,
+        "action_buttons": action_rows,
+        "control_buttons": control_rows,
+        "hero_video_file_id": str(hero_id or ""),
+        "hero_video_kind": str(hero_kind or "video"),
+        "heading_level": 1,
+    }

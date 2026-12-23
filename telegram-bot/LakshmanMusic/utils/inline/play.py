@@ -129,15 +129,7 @@ def stream_markup_timer(_, chat_id, played, dur):
             styled_button(text="▢", style="danger", callback_data=f"ADMIN Stop|{chat_id}"),
         ],
         [
-            styled_button(
-                text=f"📝 {small_caps('lyrics')}",
-                style="primary",
-                callback_data=f"NPLyrics|{chat_id}",
-            ),
             _autoplay_button(chat_id),
-        ],
-        [
-            styled_button(text="✖ ᴄʟᴏsᴇ", style="danger", callback_data="close"),
         ],
     ]
     return buttons
@@ -153,15 +145,7 @@ def stream_markup(_, chat_id):
             styled_button(text="▢", style="danger", callback_data=f"ADMIN Stop|{chat_id}"),
         ],
         [
-            styled_button(
-                text=f"📝 {small_caps('lyrics')}",
-                style="primary",
-                callback_data=f"NPLyrics|{chat_id}",
-            ),
             _autoplay_button(chat_id),
-        ],
-        [
-            styled_button(text=_["CLOSE_BUTTON"], style="danger", callback_data="close"),
         ],
     ]
     return buttons

@@ -167,15 +167,65 @@ async def settings_back_markup(client, CallbackQuery: CallbackQuery, _):
     except:
         pass
     if CallbackQuery.message.chat.type == ChatType.PRIVATE:
+        import time as _time
+
+        from LakshmanMusic.misc import SUDOERS, _boot_
+        from LakshmanMusic.utils.dashboard_video import get_dashboard_video
+        from LakshmanMusic.utils.database import get_active_chats
+        from LakshmanMusic.utils.formatters import get_readable_time
+        from LakshmanMusic.utils.inline.start import build_start_home_payload
+        from LakshmanMusic.utils.rich_ui import edit_rich_panel, send_rich_panel
+
         try:
             await app.resolve_peer(OWNER_ID)
         except Exception:
             pass
-        buttons = private_panel(_)
-        return await CallbackQuery.edit_message_text(
-            _["start_2"].format(CallbackQuery.from_user.mention, app.mention),
-            reply_markup=InlineKeyboardMarkup(buttons),
+        user = CallbackQuery.from_user
+        is_sudo_user = bool(user and (int(user.id) == int(OWNER_ID) or int(user.id) in SUDOERS))
+        uptime_txt = get_readable_time(int(_time.time() - _boot_))
+        try:
+            active_vc_count = len(await get_active_chats())
+        except Exception:
+            active_vc_count = 0
+        vid = await get_dashboard_video()
+        hero_id = vid["file_id"] if (vid.get("file_id") and vid.get("enabled")) else ""
+        hero_kind = str(vid.get("kind") or "video")
+
+        home = build_start_home_payload(
+            _,
+            user,
+            is_sudo=is_sudo_user,
+            uptime_txt=uptime_txt,
+            active_vc_count=active_vc_count,
+            hero_id=hero_id,
+            hero_kind=hero_kind,
         )
+        edit_kwargs = {k: v for k, v in home.items() if k not in ("hero_video_file_id", "hero_video_kind")}
+        res = await edit_rich_panel(
+            CallbackQuery.message.chat.id,
+            CallbackQuery.message.id,
+            **edit_kwargs,
+        )
+        if not res.get("ok"):
+            # If editing a Rich message with video fails, resend the full home dashboard cleanly
+            sent = await send_rich_panel(
+                CallbackQuery.message.chat.id,
+                **home,
+                typing_effect=False,
+                fallback_client=client,
+            )
+            if sent.get("ok"):
+                try:
+                    await CallbackQuery.message.delete()
+                except Exception:
+                    pass
+                return sent
+            buttons = home["action_buttons"] + home["control_buttons"]
+            return await CallbackQuery.edit_message_text(
+                _["start_2"].format(user.mention, app.mention),
+                reply_markup=InlineKeyboardMarkup(buttons),
+            )
+        return res
     else:
         buttons = setting_markup(_)
         return await CallbackQuery.edit_message_reply_markup(
