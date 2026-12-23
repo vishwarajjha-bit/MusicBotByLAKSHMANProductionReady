@@ -73,7 +73,7 @@ def _get_http_client() -> httpx.AsyncClient:
     global _HTTP_CLIENT
     if _HTTP_CLIENT is None or _HTTP_CLIENT.is_closed:
         _HTTP_CLIENT = httpx.AsyncClient(
-            timeout=httpx.Timeout(12.0, connect=5.0),
+            timeout=httpx.Timeout(25.0, connect=8.0),
             follow_redirects=True,
         )
     return _HTTP_CLIENT
@@ -1075,30 +1075,101 @@ def _music_row_icon(key_html: str) -> str:
     return f"▸ {key_html}"
 
 
+_GROUP_TITLE_CACHE: Dict[int, Tuple[str, float]] = {}
+_GROUP_TITLE_TTL = 300.0
+_VALID_HTML_TAG_RE = re.compile(
+    r"(</?(?:b|strong|i|em|u|ins|s|strike|del|code|pre|blockquote|a|br|hr|p|h[1-6]|table|tr|th|td|tg-button|tg-button-row|tg-emoji|tg-time|img|video|tg-spoiler)\b[^>]*>)",
+    re.IGNORECASE,
+)
+_STRAY_AMP_RE = re.compile(r"&(?!(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);)")
+_TRANSIENT_ERR_MARKERS = (
+    "timeout",
+    "timed out",
+    "connection",
+    "reset by peer",
+    "too many requests",
+    "429",
+    "502",
+    "503",
+    "504",
+    "internal server error",
+    "bad gateway",
+    "temporarily unavailable",
+)
+
+
+def _escape_stray_html_chars(text: str) -> str:
+    """Escape unescaped &, <, > in text nodes while keeping valid Telegram HTML tags intact."""
+    if not text:
+        return ""
+    parts = _VALID_HTML_TAG_RE.split(str(text))
+    for i in range(0, len(parts), 2):
+        seg = parts[i]
+        if seg:
+            seg = _STRAY_AMP_RE.sub("&amp;", seg)
+            seg = seg.replace("<", "&lt;").replace(">", "&gt;")
+            parts[i] = seg
+    return "".join(parts)
+
+
+async def _get_cached_group_title(client: Any, chat_id: int) -> str:
+    cid = int(chat_id)
+    if cid >= 0:
+        return ""
+    now = time.monotonic()
+    cached = _GROUP_TITLE_CACHE.get(cid)
+    if cached and (now - cached[1]) < _GROUP_TITLE_TTL:
+        return cached[0]
+    if client is None:
+        return ""
+    try:
+        chat = await asyncio.wait_for(client.get_chat(cid), timeout=3.0)
+        title = str(getattr(chat, "title", "") or "").strip()
+        if title:
+            _GROUP_TITLE_CACHE[cid] = (title, now)
+            return title
+    except Exception:
+        pass
+    return cached[0] if cached else ""
+
+
 def _build_music_card_rich_html(
     heading: str,
     table_rows: Sequence[Tuple[str, str]],
     button_rows: Sequence[Sequence[Dict[str, Any]]],
     *,
+    group_name: str = "",
     extra_html: str = "",
     has_photo: bool = False,
     heading_level: int = 2,
     align: str = "center",
 ) -> str:
-    """Build Bot API 10.2+ Rich HTML music card matching the two-blockquote card + embedded RGB pill buttons layout."""
+    """Build Bot API 10.2+ Rich HTML music card:
+    1. Top quote: bold STARTED STREAMING
+    2. Thumbnail photo
+    3. Below thumbnail: bold group name in same Sans-Bold font
+    4. Details quote: Title, Duration, Requested By, Listeners
+    5. Embedded pill-shaped RGB buttons inside the bubble
+    """
+    from LakshmanMusic.utils.font import sans_bold
+
     parts: List[str] = []
-    if has_photo:
-        parts.append('<img src="tg://photo?id=np_thumb">')
-    clean_heading = _normalize_bot_api_html(heading).strip()
+    clean_heading = _escape_stray_html_chars(_normalize_bot_api_html(heading).strip())
     if clean_heading:
         parts.append(f"<blockquote>{clean_heading}</blockquote>")
+    if has_photo:
+        parts.append('<img src="tg://photo?id=np_thumb">')
+    clean_group = str(group_name or "").strip()
+    if clean_group:
+        safe_group = html.escape(clean_group[:48])
+        parts.append(f"<blockquote>👥 <b>{sans_bold(safe_group)}</b></blockquote>")
     detail_lines: List[str] = []
     for k_html, v_html in table_rows:
-        k_norm = _music_row_icon(_normalize_bot_api_html(k_html).strip())
-        v_norm = _normalize_bot_api_html(v_html).strip()
+        k_norm = _music_row_icon(_escape_stray_html_chars(_normalize_bot_api_html(k_html).strip()))
+        v_norm = _escape_stray_html_chars(_normalize_bot_api_html(v_html).strip())
         detail_lines.append(f"{k_norm} <b>:</b> {v_norm}")
     if extra_html:
-        detail_lines.append(_normalize_bot_api_html(extra_html).strip())
+        detail_lines.append(_escape_stray_html_chars(_normalize_bot_api_html(extra_html).strip()))
     if detail_lines:
         parts.append(f"<blockquote>{'<br>'.join(detail_lines)}</blockquote>")
     if button_rows:
@@ -1135,6 +1206,7 @@ class _RichMessageProxy:
         table_rows: List[Tuple[str, str]],
         button_rows: List[List[Dict[str, Any]]],
         extra_html: str = "",
+        group_name: str = "",
         has_photo: bool = False,
         photo_file_id: str = "",
         photo_url: str = "",
@@ -1153,6 +1225,7 @@ class _RichMessageProxy:
         self._table_rows = list(table_rows)
         self._button_rows = list(button_rows)
         self._extra_html = extra_html
+        self._group_name = str(group_name or "")
         self._has_photo = bool(has_photo)
         self._photo_file_id = str(photo_file_id or "")
         self._photo_url = str(photo_url or "")
@@ -1175,6 +1248,7 @@ class _RichMessageProxy:
             self._heading,
             self._table_rows,
             self._button_rows,
+            group_name=self._group_name,
             extra_html=self._extra_html,
             has_photo=use_photo,
             heading_level=self._heading_level,
@@ -1284,72 +1358,80 @@ async def send_rich_music_card(
     caption_html: str,
     reply_markup: Any = None,
     *,
+    group_name: str = "",
     fallback_client: Any = None,
     mystic: Any = None,
     reply_to_message_id: Optional[int] = None,
     heading_level: int = 2,
 ) -> Any:
-    """Send a Now Playing Music Card as a true Bot API 10.1+ Rich HTML bubble with embedded photo, table & RGB buttons.
-
-    Falls back gracefully to non-collapsible Pyrogram `send_photo` (keeping Title, Duration,
-    Requested By, and Listeners 100% open & visible) if Telegram rejects inline `<img>` inside `sendRichMessage`.
+    """Send a Now Playing Music Card as a true Bot API 10.2+ Rich HTML bubble:
+    STARTED STREAMING above thumbnail, bold group name below thumbnail, song details,
+    and embedded RGB pill buttons. Hardened with HTML escaping, retry, and URL-to-multipart fallback.
     """
     global _RICH_SUPPORTED
     import os
 
-    clean_caption = _strip_outer_blockquote(_normalize_bot_api_html(caption_html))
+    clean_caption = _escape_stray_html_chars(_strip_outer_blockquote(_normalize_bot_api_html(caption_html)))
     parsed = parse_music_card_caption(clean_caption)
     heading = parsed["heading"]
     table_rows = list(parsed["table_rows"])
     extra_html = parsed["extra_html"]
     button_rows = _extract_markup_rows(reply_markup)
 
+    resolved_group = str(group_name or "").strip()
+    if not resolved_group and int(chat_id) < 0 and fallback_client is not None:
+        resolved_group = await _get_cached_group_title(fallback_client, int(chat_id))
+
     photo_str = str(photo).strip() if photo else ""
     is_url = photo_str.startswith(("http://", "https://"))
     is_local = bool(photo_str and not is_url and os.path.isfile(photo_str))
     has_photo = bool(is_url or is_local)
 
-    # 1. Try true Bot API 10.1+ sendRichMessage with embedded photo + bordered table + embedded RGB buttons
+    async def _send_mp(p_bytes: bytes, p_name: str, p_mime: str, html_body: str) -> Tuple[bool, Dict[str, Any]]:
+        rich_msg_obj = {
+            "html": html_body,
+            "media": [{"id": "np_thumb", "media": {"type": "photo", "media": "attach://np_thumb"}}],
+        }
+        form_data: Dict[str, Any] = {
+            "chat_id": str(int(chat_id)),
+            "rich_message": json.dumps(rich_msg_obj),
+        }
+        if reply_to_message_id:
+            form_data["reply_parameters"] = json.dumps({"message_id": int(reply_to_message_id)})
+        return await _bot_api_post_multipart(
+            "sendRichMessage",
+            form_data,
+            {"np_thumb": (p_name, p_bytes, p_mime)},
+        )
+
+    # 1. Try true Bot API 10.2+ sendRichMessage (with retry + URL->multipart fallback)
     if _RICH_SUPPORTED is not False:
         rich_html = _build_music_card_rich_html(
             heading,
             table_rows,
             button_rows,
+            group_name=resolved_group,
             extra_html=extra_html,
             has_photo=has_photo,
             heading_level=heading_level,
         )
         ok = False
         data: Dict[str, Any] = {}
-
         photo_bytes_local: Optional[bytes] = None
         photo_name_local = os.path.basename(photo_str) or "thumb.png"
         photo_mime_local = _guess_image_mime(photo_str)
+
         if is_local:
             try:
                 with open(photo_str, "rb") as fp:
                     photo_bytes_local = fp.read()
-                rich_msg_obj = {
-                    "html": rich_html,
-                    "media": [{"id": "np_thumb", "media": {"type": "photo", "media": "attach://np_thumb"}}],
-                }
-                form_data: Dict[str, Any] = {
-                    "chat_id": str(int(chat_id)),
-                    "rich_message": json.dumps(rich_msg_obj),
-                }
-                if reply_to_message_id:
-                    form_data["reply_parameters"] = json.dumps({"message_id": int(reply_to_message_id)})
-                ok, data = await _bot_api_post_multipart(
-                    "sendRichMessage",
-                    form_data,
-                    {"np_thumb": (photo_name_local, photo_bytes_local, photo_mime_local)},
-                )
+                ok, data = await _send_mp(photo_bytes_local, photo_name_local, photo_mime_local, rich_html)
             except Exception as exc:
                 LOGGER.warning("sendRichMessage music card local photo read failed (%s): %s", photo_str, exc)
                 ok = False
                 data = {"description": str(exc)}
         else:
-            rich_msg_obj = {"html": rich_html}
+            rich_msg_obj: Dict[str, Any] = {"html": rich_html}
             if is_url:
                 rich_msg_obj["media"] = [{"id": "np_thumb", "media": {"type": "photo", "media": photo_str}}]
             payload: Dict[str, Any] = {
@@ -1359,6 +1441,34 @@ async def send_rich_music_card(
             if reply_to_message_id:
                 payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
             ok, data = await _bot_api_post("sendRichMessage", payload)
+
+        # Retry once on transient timeout/network/429/5xx OR download external URL locally if Telegram failed to fetch it
+        if not ok:
+            err_desc = str(data.get("description") or data)
+            err_low = err_desc.lower()
+            if _is_permanent_peer_error(err_low):
+                return None
+            if is_url and any(tok in err_low for tok in ("http url", "wrong file", "failed to get", "image_process")):
+                try:
+                    resp = await _get_http_client().get(photo_str)
+                    if resp.status_code == 200 and resp.content:
+                        photo_bytes_local = resp.content
+                        photo_name_local = "thumb.png"
+                        photo_mime_local = resp.headers.get("content-type", "image/png").split(";")[0].strip() or "image/png"
+                        ok, data = await _send_mp(photo_bytes_local, photo_name_local, photo_mime_local, rich_html)
+                except Exception as dl_exc:
+                    LOGGER.debug("External thumb download fallback failed: %s", dl_exc)
+            elif any(tok in err_low for tok in _TRANSIENT_ERR_MARKERS):
+                await asyncio.sleep(0.5)
+                if photo_bytes_local is not None:
+                    ok, data = await _send_mp(photo_bytes_local, photo_name_local, photo_mime_local, rich_html)
+                else:
+                    retry_payload: Dict[str, Any] = {"chat_id": int(chat_id), "rich_message": {"html": rich_html}}
+                    if is_url:
+                        retry_payload["rich_message"]["media"] = [{"id": "np_thumb", "media": {"type": "photo", "media": photo_str}}]
+                    if reply_to_message_id:
+                        retry_payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
+                    ok, data = await _bot_api_post("sendRichMessage", retry_payload)
 
         if ok:
             _RICH_SUPPORTED = True
@@ -1381,9 +1491,10 @@ async def send_rich_music_card(
                     table_rows=table_rows,
                     button_rows=button_rows,
                     extra_html=extra_html,
+                    group_name=resolved_group,
                     has_photo=has_photo,
                     photo_file_id=photo_file_id,
-                    photo_url=photo_str if is_url else "",
+                    photo_url=photo_str if (is_url and photo_bytes_local is None) else "",
                     photo_bytes=None if photo_file_id else photo_bytes_local,
                     photo_name=photo_name_local,
                     photo_mime=photo_mime_local,

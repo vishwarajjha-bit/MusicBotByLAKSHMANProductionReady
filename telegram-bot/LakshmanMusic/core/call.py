@@ -6,6 +6,7 @@
 #
 # All rights reserved.
 import asyncio
+import html
 import inspect
 import os
 import time
@@ -1612,7 +1613,7 @@ class Call(PyTgCalls):
                 img,
                 _["stream_1"].format(
                     f"https://t.me/{app.username}?start=info_{videoid}",
-                    title[:23],
+                    html.escape(title[:23]),
                     check[0]["dur"],
                     user,
                 ),
@@ -1734,7 +1735,7 @@ class Call(PyTgCalls):
                 img,
                 _["stream_1"].format(
                     f"https://t.me/{app.username}?start=info_{videoid}",
-                    title[:23],
+                    html.escape(title[:23]),
                     check[0]["dur"],
                     user,
                 ),
@@ -1803,7 +1804,7 @@ class Call(PyTgCalls):
                     ),
                     _["stream_1"].format(
                         get_safe_support_url(app.username),
-                        title[:23],
+                        html.escape(title[:23]),
                         check[0]["dur"],
                         user,
                     ),
@@ -1819,7 +1820,7 @@ class Call(PyTgCalls):
                     config.SOUNCLOUD_IMG_URL,
                     _["stream_1"].format(
                         get_safe_support_url(app.username),
-                        title[:23],
+                        html.escape(title[:23]),
                         check[0]["dur"],
                         user,
                     ),
@@ -1843,7 +1844,7 @@ class Call(PyTgCalls):
                     img,
                     _["stream_1"].format(
                         f"https://t.me/{app.username}?start=info_{videoid}",
-                        title[:23],
+                        html.escape(title[:23]),
                         check[0]["dur"],
                         user,
                     ),

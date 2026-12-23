@@ -7,6 +7,7 @@
 # All rights reserved.
 
 import asyncio
+import html
 import os
 from random import randint
 
@@ -79,6 +80,87 @@ def _stream_card_markup(_, chat_id: int, duration_min: str):
     if has_timer and duration_min and str(duration_min).lower() not in ("live track", "live", "00:00", "0:00"):
         return stream_markup_timer(_, chat_id, "00:00", duration_min)
     return stream_markup(_, chat_id)
+
+
+def _build_queue_title_link(title: str, vidid: str | None = None, url: str | None = None) -> str:
+    """Return a clickable HTML anchor for a queued song title."""
+    safe_title = html.escape(str(title or "Track")[:36])
+    href = ""
+    if url and str(url).startswith(("http://", "https://")):
+        href = str(url).strip()
+    elif vidid and str(vidid) not in ("telegram", "soundcloud", "index_url"):
+        href = f"https://t.me/{app.username}?start=info_{vidid}"
+    if href:
+        return f'<a href="{html.escape(href, quote=True)}">{safe_title}</a>'
+    return safe_title
+
+
+async def _send_rich_queue_added_card(
+    original_chat_id: int,
+    vc_chat_id: int,
+    position: int,
+    title: str,
+    duration_min: str,
+    user_name: str,
+    *,
+    token: str | None = None,
+    vidid: str | None = None,
+    url: str | None = None,
+    mystic=None,
+    progress_ctrl=None,
+):
+    """Send the ADDED TO QUEUE #N notice as a Rich HTML card with clickable title & embedded PLAY NOW / CLOSE buttons."""
+    from LakshmanMusic.utils.font import sans_bold, small_caps
+    from LakshmanMusic.utils.inline.buttons import styled_button
+    from LakshmanMusic.utils.rich_ui import send_rich_panel
+
+    if progress_ctrl is not None:
+        try:
+            progress_ctrl.close()
+        except Exception:
+            pass
+    if mystic is not None:
+        try:
+            await mystic.delete()
+        except Exception:
+            pass
+
+    title_html = _build_queue_title_link(title, vidid=vidid, url=url)
+    safe_dur = html.escape(str(duration_min or "00:00"))
+    btn_row = []
+    if token:
+        btn_row.append(
+            styled_button(
+                text=f"▶️ {small_caps('play now')}",
+                style="success",
+                callback_data=f"QPlayNow|{int(vc_chat_id)}|{token}",
+            )
+        )
+    btn_row.append(
+        styled_button(
+            text=f"✖ {small_caps('close')}",
+            style="danger",
+            callback_data="close",
+        )
+    )
+
+    res = await send_rich_panel(
+        int(original_chat_id),
+        title=f"🧾 {sans_bold(f'ADDED TO QUEUE #{position}')}",
+        table_headers=[small_caps("Field"), small_caps("Details")],
+        table_rows=[
+            (f"🎵 {small_caps('Title')}", title_html),
+            (f"⏱ {small_caps('Duration')}", f"<code>{safe_dur}</code>"),
+            (f"🥀 {small_caps('Requested By')}", str(user_name or "")),
+        ],
+        control_buttons=[btn_row],
+        heading_level=2,
+        disable_web_page_preview=True,
+        fallback_client=app,
+    )
+    if res.get("ok"):
+        return res.get("result")
+    return None
 
 
 async def _send_card_or_text(
@@ -452,7 +534,7 @@ async def _stream_impl(
                             img,
                             _["stream_1"].format(
                                 f"https://t.me/{app.username}?start=info_{vidid}",
-                                title[:23],
+                                html.escape(title[:23]),
                                 duration_min,
                                 user_name,
                             ),
@@ -691,7 +773,7 @@ async def _stream_impl(
                         return
                     if thumb_task is not None and not thumb_task.done():
                         thumb_task.cancel()
-                    await put_queue(
+                    q_token = await put_queue(
                         chat_id,
                         original_chat_id,
                         file_path if (direct or is_direct_social) else f"vid_{vidid}",
@@ -703,20 +785,20 @@ async def _stream_impl(
                         "video" if video else "audio",
                     )
                     position = len(db.get(chat_id)) - 1
-                    button = aq_markup(_, chat_id)
-                    queue_text = _["queue_4"].format(
-                        position, title[:27], duration_min, user_name
+                    info_url = (result.get("original_url") or link) if is_direct_social else None
+                    await _send_rich_queue_added_card(
+                        original_chat_id,
+                        chat_id,
+                        position,
+                        title,
+                        duration_min,
+                        user_name,
+                        token=q_token,
+                        vidid=vidid,
+                        url=info_url,
+                        mystic=mystic,
+                        progress_ctrl=progress_ctrl,
                     )
-                    edited = await progress_ctrl.finish_with_text(
-                        queue_text,
-                        reply_markup=InlineKeyboardMarkup(button),
-                    )
-                    if not edited:
-                        await app.send_message(
-                            chat_id=original_chat_id,
-                            text=queue_text,
-                            reply_markup=InlineKeyboardMarkup(button),
-                        )
                     _schedule_miniapp_sync(chat_id)
                 else:
                     if thumb_task is None:
@@ -778,7 +860,7 @@ async def _stream_impl(
                     )
                     caption = _["stream_1"].format(
                         info_link,
-                        title[:23],
+                        html.escape(title[:23]),
                         duration_min,
                         user_name,
                     )
@@ -818,7 +900,7 @@ async def _stream_impl(
             )
             if denial is not None:
                 return
-            await put_queue(
+            q_token = await put_queue(
                 chat_id,
                 original_chat_id,
                 file_path,
@@ -830,22 +912,18 @@ async def _stream_impl(
                 "audio",
             )
             position = len(db.get(chat_id)) - 1
-            button = aq_markup(_, chat_id)
-            try:
-                await mystic.edit_text(
-                    text=_["queue_4"].format(
-                        position, title[:27], duration_min, user_name
-                    ),
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            except Exception:
-                await app.send_message(
-                    chat_id=original_chat_id,
-                    text=_["queue_4"].format(
-                        position, title[:27], duration_min, user_name
-                    ),
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
+            await _send_rich_queue_added_card(
+                original_chat_id,
+                chat_id,
+                position,
+                title,
+                duration_min,
+                user_name,
+                token=q_token,
+                vidid=streamtype,
+                url=result.get("link") if isinstance(result, dict) else None,
+                mystic=mystic,
+            )
         else:
             await _join_or_force_swap(
                 chat_id,
@@ -868,7 +946,7 @@ async def _stream_impl(
             )
             button = _stream_card_markup(_, chat_id, duration_min)
             caption = _["stream_1"].format(
-                get_safe_support_url(app.username), title[:23], duration_min, user_name
+                get_safe_support_url(app.username), html.escape(title[:23]), duration_min, user_name
             )
             run = await _send_card_or_text(
                 original_chat_id,
@@ -898,7 +976,7 @@ async def _stream_impl(
             )
             if denial is not None:
                 return
-            await put_queue(
+            q_token = await put_queue(
                 chat_id,
                 original_chat_id,
                 file_path,
@@ -910,22 +988,18 @@ async def _stream_impl(
                 "video" if video else "audio",
             )
             position = len(db.get(chat_id)) - 1
-            button = aq_markup(_, chat_id)
-            try:
-                await mystic.edit_text(
-                    text=_["queue_4"].format(
-                        position, title[:27], duration_min, user_name
-                    ),
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            except Exception:
-                await app.send_message(
-                    chat_id=original_chat_id,
-                    text=_["queue_4"].format(
-                        position, title[:27], duration_min, user_name
-                    ),
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
+            await _send_rich_queue_added_card(
+                original_chat_id,
+                chat_id,
+                position,
+                title,
+                duration_min,
+                user_name,
+                token=q_token,
+                vidid=streamtype,
+                url=link,
+                mystic=mystic,
+            )
         else:
             await _join_or_force_swap(
                 chat_id,
@@ -950,7 +1024,7 @@ async def _stream_impl(
                 await add_active_video_chat(chat_id)
             button = _stream_card_markup(_, chat_id, duration_min)
             img = config.TELEGRAM_VIDEO_URL if video else config.TELEGRAM_AUDIO_URL
-            caption = _["stream_1"].format(link, title[:23], duration_min, user_name)
+            caption = _["stream_1"].format(link, html.escape(title[:23]), duration_min, user_name)
             run = await _send_card_or_text(
                 original_chat_id,
                 img,
@@ -980,7 +1054,7 @@ async def _stream_impl(
             )
             if denial is not None:
                 return
-            await put_queue(
+            q_token = await put_queue(
                 chat_id,
                 original_chat_id,
                 f"live_{vidid}",
@@ -992,22 +1066,17 @@ async def _stream_impl(
                 "video" if video else "audio",
             )
             position = len(db.get(chat_id)) - 1
-            button = aq_markup(_, chat_id)
-            try:
-                await mystic.edit_text(
-                    text=_["queue_4"].format(
-                        position, title[:27], duration_min, user_name
-                    ),
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            except Exception:
-                await app.send_message(
-                    chat_id=original_chat_id,
-                    text=_["queue_4"].format(
-                        position, title[:27], duration_min, user_name
-                    ),
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
+            await _send_rich_queue_added_card(
+                original_chat_id,
+                chat_id,
+                position,
+                title,
+                duration_min,
+                user_name,
+                token=q_token,
+                vidid=vidid,
+                mystic=mystic,
+            )
         else:
             n, file_path = await YouTube.video(link)
             if n == 0:
@@ -1041,7 +1110,7 @@ async def _stream_impl(
             button = stream_markup(_, chat_id)
             caption = _["stream_1"].format(
                 f"https://t.me/{app.username}?start=info_{vidid}",
-                title[:23],
+                html.escape(title[:23]),
                 duration_min,
                 user_name,
             )
@@ -1060,7 +1129,7 @@ async def _stream_impl(
         title = "ɪɴᴅᴇx ᴏʀ ᴍ3ᴜ8 ʟɪɴᴋ"
         duration_min = "00:00"
         if await is_active_chat(chat_id) and not forceplay:
-            await put_queue_index(
+            q_token = await put_queue_index(
                 chat_id,
                 original_chat_id,
                 "index_url",
@@ -1071,10 +1140,16 @@ async def _stream_impl(
                 "video" if video else "audio",
             )
             position = len(db.get(chat_id)) - 1
-            button = aq_markup(_, chat_id)
-            await mystic.edit_text(
-                text=_["queue_4"].format(position, title[:27], duration_min, user_name),
-                reply_markup=InlineKeyboardMarkup(button),
+            await _send_rich_queue_added_card(
+                original_chat_id,
+                chat_id,
+                position,
+                title,
+                duration_min,
+                user_name,
+                token=q_token,
+                url=link,
+                mystic=mystic,
             )
         else:
             await _join_or_force_swap(

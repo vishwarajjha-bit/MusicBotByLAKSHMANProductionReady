@@ -8,6 +8,7 @@
 # All rights reserved.
 
 import asyncio
+import html
 
 from pyrogram import filters
 from pyrogram.types import InlineKeyboardMarkup
@@ -53,6 +54,34 @@ upvoters = {}
 
 
 async def _cb_reply_photo_or_text(message, photo, caption: str, reply_markup):
+    target_chat_id = message.chat.id
+    try:
+        from LakshmanMusic.utils.vc_listeners import (
+            apply_listeners_line_to_caption,
+            get_vc_listener_count,
+        )
+
+        cached_listeners = get_vc_listener_count(target_chat_id)
+        if cached_listeners > 0:
+            caption = apply_listeners_line_to_caption(caption, cached_listeners)
+    except Exception:
+        pass
+
+    try:
+        from LakshmanMusic.utils.rich_ui import send_rich_music_card
+
+        rich_msg = await send_rich_music_card(
+            target_chat_id,
+            photo=photo,
+            caption_html=caption,
+            reply_markup=reply_markup,
+            fallback_client=app,
+        )
+        if rich_msg is not None:
+            return rich_msg
+    except Exception:
+        pass
+
     if photo:
         try:
             return await message.reply_photo(
@@ -382,21 +411,64 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                 schedule_ephemeral_delete(sent)
                 return
             await music_on(chat_id)
-            try:
-                await CallbackQuery.edit_message_text(txt, reply_markup=close_markup(_))
-                schedule_ephemeral_delete(CallbackQuery.message)
-            except Exception:
+            title_r = str(head.get("title") or "Track").title()
+            dur_r = str(head.get("dur") or "00:00")
+            user_r = str(head.get("by") or mention)
+            vid_r = str(head.get("vidid") or "")
+            if vid_r == "telegram":
+                img_r = TELEGRAM_AUDIO_URL if str(head.get("streamtype")) == "audio" else TELEGRAM_VIDEO_URL
+                link_r = config.SUPPORT_CHAT
+            elif vid_r == "soundcloud":
+                img_r = SOUNCLOUD_IMG_URL
+                link_r = config.SUPPORT_CHAT
+            elif str(head.get("file") or "").startswith("index_"):
+                img_r = STREAM_IMG_URL
+                link_r = ""
+            else:
+                link_r = f"https://t.me/{app.username}?start=info_{vid_r}" if vid_r else config.SUPPORT_CHAT
                 try:
-                    await CallbackQuery.message.delete()
+                    img_r = await get_thumb(vid_r, title=title_r, duration=dur_r)
                 except Exception:
-                    pass
+                    img_r = None
+            if str(head.get("file") or "").startswith("index_"):
+                cap_r = _["stream_2"].format(user_r)
+                btn_r = stream_markup(_, chat_id)
+            else:
+                cap_r = _["stream_1"].format(
+                    link_r,
+                    html.escape(title_r[:23]),
+                    dur_r,
+                    user_r,
+                )
+                if int(head.get("seconds") or 0) > 0 and dur_r.lower() not in ("live track", "live", "00:00", "0:00"):
+                    btn_r = stream_markup_timer(_, chat_id, "00:00", dur_r)
+                else:
+                    btn_r = stream_markup(_, chat_id)
+            run = await _cb_reply_photo_or_text(
+                CallbackQuery.message,
+                img_r,
+                cap_r,
+                InlineKeyboardMarkup(btn_r),
+            )
+            try:
+                await CallbackQuery.message.delete()
+            except Exception:
+                pass
+            if run is not None:
+                head["mystic"] = run
+                head["markup"] = "stream" if int(head.get("seconds") or 0) > 0 else "tg"
+                head["_last_listeners_shown"] = None
+            else:
+                head["mystic"] = None
+            try:
                 sent = await app.send_message(
                     CallbackQuery.message.chat.id,
                     txt,
                     reply_markup=close_markup(_),
                 )
                 schedule_ephemeral_delete(sent)
-            head["mystic"] = None
+            except Exception:
+                pass
             return
         await CallbackQuery.answer()
         queued = check[0]["file"]
@@ -431,7 +503,7 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             button = stream_markup(_, chat_id)
             cap = _["stream_1"].format(
                 f"https://t.me/{app.username}?start=info_{videoid}",
-                title[:23],
+                html.escape(title[:23]),
                 duration,
                 user,
             )
@@ -500,7 +572,7 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             button = stream_markup(_, chat_id)
             cap = _["stream_1"].format(
                 f"https://t.me/{app.username}?start=info_{videoid}",
-                title[:23],
+                html.escape(title[:23]),
                 duration,
                 user,
             )
@@ -571,7 +643,7 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                         else TELEGRAM_VIDEO_URL
                     ),
                     _["stream_1"].format(
-                        config.SUPPORT_CHAT, title[:23], duration, user
+                        config.SUPPORT_CHAT, html.escape(title[:23]), duration, user
                     ),
                     InlineKeyboardMarkup(button),
                 )
@@ -587,7 +659,7 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                         else TELEGRAM_VIDEO_URL
                     ),
                     _["stream_1"].format(
-                        config.SUPPORT_CHAT, title[:23], duration, user
+                        config.SUPPORT_CHAT, html.escape(title[:23]), duration, user
                     ),
                     InlineKeyboardMarkup(button),
                 )
@@ -597,7 +669,7 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                 button = stream_markup(_, chat_id)
                 cap = _["stream_1"].format(
                     f"https://t.me/{app.username}?start=info_{videoid}",
-                    title[:23],
+                    html.escape(title[:23]),
                     duration,
                     user,
                 )
@@ -733,6 +805,104 @@ async def search_again_cb(client, query):
         "Use /play <song name or link> to search again!",
         show_alert=True,
     )
+
+
+@app.on_callback_query(filters.regex(r"^QPlayNow\|(-?\d+)\|([a-fA-F0-9]+)$") & ~BANNED_USERS)
+async def queue_play_now_cb(client, query):
+    import html as _html
+
+    from LakshmanMusic.utils.database import get_loop, group_assistant
+    from LakshmanMusic.utils.font import sans_bold, small_caps
+    from LakshmanMusic.utils.rich_ui import edit_rich_panel
+    from LakshmanMusic.utils.stream.queue import promote_queue_item_to_next
+    from LakshmanMusic.utils.stream.stream import get_chat_stream_lock
+
+    chat_id = int(query.matches[0].group(1))
+    token = query.matches[0].group(2)
+    msg_chat_id = query.message.chat.id if query.message and query.message.chat else chat_id
+
+    try:
+        lang = await get_lang(msg_chat_id)
+        _ = get_string(lang)
+    except Exception:
+        _ = get_string("en")
+
+    is_non_admin = await is_nonadmin_chat(msg_chat_id)
+    if not is_non_admin and query.from_user.id not in SUDOERS:
+        from LakshmanMusic.utils.admin_rights import check_user_vc_rights
+
+        has_vc_right = await check_user_vc_rights(
+            msg_chat_id,
+            query.from_user.id,
+            allow_authusers=True,
+        )
+        if not has_vc_right:
+            return await query.answer(_["admin_14"], show_alert=True)
+
+    async with get_chat_stream_lock(chat_id):
+        queue_list = db.get(chat_id)
+        if not queue_list or len(queue_list) < 2:
+            return await query.answer(
+                "⚠️ This track is no longer waiting in the queue.",
+                show_alert=True,
+            )
+        old_idx, item = promote_queue_item_to_next(queue_list, token=token)
+        if item is None:
+            return await query.answer(
+                "⚠️ This track is already playing or no longer in the queue.",
+                show_alert=True,
+            )
+
+        await query.answer("▶️ Playing now! Remaining queue stays in order.", show_alert=False)
+
+        # Ensure loop doesn't replay the interrupted track instead of advancing to index 1
+        try:
+            loop_val = await get_loop(chat_id)
+            if loop_val and int(loop_val) > 0:
+                await set_loop(chat_id, 0)
+        except Exception:
+            pass
+
+        old_mystic = queue_list[0].get("mystic")
+        if old_mystic is not None:
+            try:
+                await old_mystic.delete()
+            except Exception:
+                pass
+            queue_list[0]["mystic"] = None
+
+        assistant = await group_assistant(Lakshman, chat_id)
+        try:
+            await music_on(chat_id)
+        except Exception:
+            pass
+        await Lakshman.change_stream(assistant, chat_id)
+
+        # Update the ADDED TO QUEUE Rich card cleanly to PLAYING NOW
+        title_str = str(item.get("title") or "Track")[:36]
+        vidid = str(item.get("vidid") or "")
+        safe_title = _html.escape(title_str)
+        if vidid and vidid not in ("telegram", "soundcloud", "index_url"):
+            title_html = f'<a href="https://t.me/{app.username}?start=info_{vidid}">{safe_title}</a>'
+        else:
+            title_html = safe_title
+        try:
+            if query.message:
+                await edit_rich_panel(
+                    query.message.chat.id,
+                    query.message.id,
+                    title=f"▶️ {sans_bold('PLAYING NOW')}",
+                    table_headers=[small_caps("Field"), small_caps("Details")],
+                    table_rows=[
+                        (f"🎵 {small_caps('Title')}", title_html),
+                        (f"🔁 {small_caps('Queue')}", small_caps("Remaining tracks stay in serial order")),
+                    ],
+                    control_buttons=[[styled_button(f"✖ {small_caps('close')}", style="danger", callback_data="close")]],
+                    heading_level=2,
+                    disable_web_page_preview=True,
+                )
+        except Exception:
+            pass
 
 
 asyncio.create_task(markup_timer())
