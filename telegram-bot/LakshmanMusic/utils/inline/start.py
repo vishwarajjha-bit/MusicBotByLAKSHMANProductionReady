@@ -46,8 +46,13 @@ def private_panel(_, **_kwargs):
             [
                 styled_button(
                     text=f"❓ {small_caps('help & commands')}",
-                    style="primary",
+                    style="danger",
                     callback_data="settings_back_helper",
+                ),
+                styled_button(
+                    text=f"🌐 {small_caps('language')}",
+                    style="primary",
+                    callback_data="LG",
                 ),
             ],
         ]
@@ -58,7 +63,7 @@ def private_panel(_, **_kwargs):
     if links.get("updates_url"):
         link_row.append(
             styled_button(
-                text=small_caps(links.get("updates_label") or DEFAULT_LABELS["updates"]),
+                text=f"📢 {small_caps(links.get('updates_label') or DEFAULT_LABELS['updates'])}",
                 style="primary",
                 url=links["updates_url"],
             )
@@ -66,30 +71,24 @@ def private_panel(_, **_kwargs):
     if links.get("support_url"):
         link_row.append(
             styled_button(
-                text=DEFAULT_LABELS["support"],
-                style="primary",
+                text=f"💬 {small_caps(DEFAULT_LABELS['support'])}",
+                style="success",
                 url=links["support_url"],
             )
         )
     if link_row:
         buttons.append(link_row)
 
-    bottom_row = [
-        styled_button(
-            text=f"🌐 {small_caps('language')}",
-            style="primary",
-            callback_data="LG",
-        )
-    ]
     if links.get("custom_url"):
-        bottom_row.append(
-            styled_button(
-                text=small_caps(links.get("custom_label") or DEFAULT_LABELS["custom"]),
-                style="success",
-                url=links["custom_url"],
-            )
+        buttons.append(
+            [
+                styled_button(
+                    text=f"✨ {small_caps(links.get('custom_label') or DEFAULT_LABELS['custom'])}",
+                    style="success",
+                    url=links["custom_url"],
+                )
+            ]
         )
-    buttons.append(bottom_row)
 
     # Colourless DEVELOPER button fixed at the very bottom row
     buttons.append(

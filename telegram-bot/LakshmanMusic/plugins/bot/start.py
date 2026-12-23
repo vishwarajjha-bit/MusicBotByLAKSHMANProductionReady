@@ -320,7 +320,8 @@ async def start_pm(client, message: Message, _):
         body_html=caption,
         buttons=out,
         photo_url=config.START_IMG_URL,
-        typing_effect=True,
+        quote_body=False,
+        typing_effect=False,
         fallback_client=client,
     )
     if not res.get("ok"):

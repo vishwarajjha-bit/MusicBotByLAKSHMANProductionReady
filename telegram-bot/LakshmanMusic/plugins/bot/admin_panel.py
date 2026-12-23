@@ -81,19 +81,19 @@ async def _build_admin_home_view(user_id: int):
     dm_badge = "ON" if dm_stats["enabled"] else "OFF"
     maint_badge = "OFF" if maint_off else "ON"
 
-    title = f"⚡ {small_caps('lakshman admin panel')} · {role_label}"
-    body = (
-        f"<b>Music Extraction API</b>\n"
-        f"• Source : <code>{html.escape(api_badge)}</code>\n"
-        f"• URL : <code>{html.escape(str(api['active_url']))}</code>\n"
-        f"• Key : <code>{html.escape(str(api['active_key_masked']))}</code>\n\n"
-        f"<b>Join-Request Auto-DM</b>\n"
-        f"• Status : <b>{dm_badge}</b> | Pending : <code>{dm_stats['pending_queue']}</code> | Cooldown : <code>{dm_stats['cooldown_label']}</code>\n"
-        f"• Reached : <code>{dm_stats['reached_users']}</code> | Unreachable : <code>{dm_stats['blocked_users']}</code>\n\n"
-        f"<b>Bot Live Status</b>\n"
-        f"• Active VCs : <code>{active_audio}</code> Audio / <code>{active_video}</code> Video\n"
-        f"• Maintenance : <code>{maint_badge}</code> | AutoEnd : <code>{'ON' if autoend_on else 'OFF'}</code> | AutoLeave : <code>{'ON' if autoleave_on else 'OFF'}</code>"
-    )
+    title = f"⚡ {small_caps('lakshman control center')} · {role_label}"
+    body = f"<i>{small_caps('Standalone Voice Chat Music Bot — Live Admin Dashboard')}</i>"
+    table_headers = [small_caps("Metric"), small_caps("Status")]
+    table_rows = [
+        (f"🔑 {small_caps('API Source')}", f"<b>{html.escape(api_badge)}</b>"),
+        (f"🌐 {small_caps('API URL')}", f"<code>{html.escape(str(api['active_url']))}</code>"),
+        (f"🛡 {small_caps('API Key')}", f"<code>{html.escape(str(api['active_key_masked']))}</code>"),
+        (f"📨 {small_caps('Auto-DM')}", f"<b>{dm_badge}</b> · {small_caps('Queue')}: <code>{dm_stats['pending_queue']}</code>"),
+        (f"📊 {small_caps('DM Stats')}", f"<code>{dm_stats['reached_users']}</code> ok · <code>{dm_stats['blocked_users']}</code> fail"),
+        (f"🎵 {small_caps('Active VCs')}", f"<b>{active_audio}</b> Audio / <b>{active_video}</b> Video"),
+        (f"⚙ {small_caps('System')}", f"Maint: <b>{maint_badge}</b> · AutoEnd: <b>{'ON' if autoend_on else 'OFF'}</b>"),
+    ]
+    quote_html = f"💡 Cooldown: <code>{html.escape(str(dm_stats['cooldown_label']))}</code> · AutoLeave: <b>{'ON' if autoleave_on else 'OFF'}</b> · Secrets stay safe in <code>.env</code>."
     buttons = [
         [
             rich_button("🔑 Music API Manager", callback_data="adm_api", style="primary"),
@@ -104,11 +104,11 @@ async def _build_admin_home_view(user_id: int):
             rich_button("🔗 Bot Links & Intro", callback_data="adm_links", style="primary"),
         ],
         [
-            rich_button("🔄 Refresh", callback_data="adm_home", style="primary"),
+            rich_button("🔄 Refresh", callback_data="adm_home", style="success"),
             rich_button("✖ Close", callback_data="adm_close", style="danger"),
         ],
     ]
-    return title, body, buttons
+    return title, body, table_headers, table_rows, quote_html, buttons
 
 
 async def _build_api_manager_view():
@@ -283,11 +283,14 @@ async def cmd_admin_panel(client, message: Message):
     if not _is_admin_user(uid):
         return await message.reply_text("⛔ This command is restricted to Owner and Sudo users.")
     clear_admin_pending_state(uid)
-    title, body, buttons = await _build_admin_home_view(uid)
+    title, body, t_hdr, t_rows, quote_h, buttons = await _build_admin_home_view(uid)
     await send_rich_panel(
         message.chat.id,
         title=title,
         body_html=body,
+        table_headers=t_hdr,
+        table_rows=t_rows,
+        quote_html=quote_h,
         buttons=buttons,
         typing_effect=True,
         fallback_client=client,
@@ -337,8 +340,17 @@ async def cb_admin_router(client, query: CallbackQuery):
     if data == "adm_home":
         clear_admin_pending_state(uid)
         await query.answer()
-        t, b, btns = await _build_admin_home_view(uid)
-        return await edit_rich_panel(chat_id, msg_id, title=t, body_html=b, buttons=btns)
+        t, b, t_hdr, t_rows, quote_h, btns = await _build_admin_home_view(uid)
+        return await edit_rich_panel(
+            chat_id,
+            msg_id,
+            title=t,
+            body_html=b,
+            table_headers=t_hdr,
+            table_rows=t_rows,
+            quote_html=quote_h,
+            buttons=btns,
+        )
 
     if data == "adm_api":
         clear_admin_pending_state(uid)

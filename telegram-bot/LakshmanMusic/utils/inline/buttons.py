@@ -38,7 +38,7 @@ def _remember_button_style(btn: Any, style: str) -> None:
 
 
 def _lookup_button_style(btn: Any) -> Optional[str]:
-    direct = getattr(btn, "_ondine_style", None)
+    direct = getattr(btn, "_ondine_style", None) or getattr(btn, "_lakshman_style", None)
     if direct in _VALID_STYLES:
         return direct
     reg = _STYLE_REGISTRY.get(id(btn))
