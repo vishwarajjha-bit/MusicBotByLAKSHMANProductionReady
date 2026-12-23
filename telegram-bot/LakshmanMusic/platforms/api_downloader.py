@@ -764,6 +764,15 @@ def _build_api_candidates(
     base_key_params = {"api_key": api_key} if api_key else {}
 
     cands: List[Tuple[str, Optional[Dict[str, str]]]] = []
+    std_target = vid or canonical_yt
+    std_cand = (
+        f"{base}/download",
+        {"url": std_target, "type": "video" if dl_type == "video" else "audio", **base_key_params},
+    )
+    if "zefron" in base.lower():
+        # Zefron API strictly expects ?url=VIDEO_ID&type=audio|video&api_key=KEY
+        return [std_cand]
+
     if dl_type == "video":
         cands.append(
             (
@@ -771,6 +780,7 @@ def _build_api_candidates(
                 {"query": canonical_yt, "dl_type": "video", "quality": "720", **base_key_params},
             )
         )
+        cands.append(std_cand)
         cands.append(
             (
                 f"{base}/api/platform/extract",
@@ -797,6 +807,7 @@ def _build_api_candidates(
                 {"query": canonical_yt, "dl_type": "audio", **base_key_params},
             )
         )
+        cands.append(std_cand)
         if vid:
             cands.append(
                 (

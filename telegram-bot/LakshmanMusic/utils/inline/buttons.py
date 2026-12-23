@@ -18,7 +18,36 @@ _SUPPORTS_STYLE = "style" in inspect.signature(InlineKeyboardButton.__init__).pa
 _VALID_STYLES = ("primary", "success", "danger")
 _HOOKED = False
 _BOT_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
-_STYLE_REGISTRY: "weakref.WeakKeyDictionary[Any, str]" = weakref.WeakKeyDictionary()
+_STYLE_REGISTRY: dict[int, str] = {}
+
+
+def _remember_button_style(btn: Any, style: str) -> None:
+    try:
+        setattr(btn, "_ondine_style", style)
+        return
+    except Exception:
+        pass
+    bid = id(btn)
+    _STYLE_REGISTRY[bid] = style
+    try:
+        weakref.finalize(btn, _STYLE_REGISTRY.pop, bid, None)
+    except TypeError:
+        # Keep registry bounded if object cannot be weak-referenced
+        if len(_STYLE_REGISTRY) > 4096:
+            _STYLE_REGISTRY.clear()
+
+
+def _lookup_button_style(btn: Any) -> Optional[str]:
+    direct = getattr(btn, "_ondine_style", None)
+    if direct in _VALID_STYLES:
+        return direct
+    reg = _STYLE_REGISTRY.get(id(btn))
+    if reg in _VALID_STYLES:
+        return reg
+    native = getattr(btn, "style", None)
+    if native in _VALID_STYLES:
+        return native
+    return None
 
 
 def styled_button(
@@ -32,14 +61,7 @@ def styled_button(
         kwargs["style"] = clean_style
     btn = InlineKeyboardButton(text=text, **kwargs)
     if clean_style:
-        try:
-            setattr(btn, "_ondine_style", clean_style)
-        except Exception:
-            pass
-        try:
-            _STYLE_REGISTRY[btn] = clean_style
-        except Exception:
-            pass
+        _remember_button_style(btn, clean_style)
     return btn
 
 
@@ -50,11 +72,7 @@ def _serialize_button(btn: Any) -> tuple[dict[str, Any], bool]:
         return d, has_style
 
     d: dict[str, Any] = {"text": str(getattr(btn, "text", "") or "")}
-    style = (
-        getattr(btn, "_ondine_style", None)
-        or _STYLE_REGISTRY.get(btn)
-        or getattr(btn, "style", None)
-    )
+    style = _lookup_button_style(btn)
     has_style = style in _VALID_STYLES
     if has_style:
         d["style"] = style
