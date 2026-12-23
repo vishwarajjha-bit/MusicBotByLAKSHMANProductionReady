@@ -31,33 +31,31 @@ def start_panel(_):
     return [row]
 
 
-def private_panel(_, **_kwargs):
-    buttons = []
-
-    buttons.extend(
+def private_panel_groups(_, is_sudo: bool = False):
+    """Split /start buttons into (action_rows, control_rows) for Bot API 10.1+ Rich Dashboard."""
+    action_rows = [
         [
-            [
-                styled_button(
-                    text=f"⚡ {small_caps('add me to your group')}",
-                    style="success",
-                    url=f"https://t.me/{app.username}?startgroup=true",
-                )
-            ],
-            [
-                styled_button(
-                    text=f"❓ {small_caps('help')}",
-                    style="danger",
-                    callback_data="settings_back_helper",
-                ),
-                styled_button(
-                    text=f"🌐 {small_caps('language')}",
-                    style="primary",
-                    callback_data="LG",
-                ),
-            ],
-        ]
-    )
+            styled_button(
+                text=f"⚡ {small_caps('add me to your group')}",
+                style="success",
+                url=f"https://t.me/{app.username}?startgroup=true",
+            )
+        ],
+        [
+            styled_button(
+                text=f"❓ {small_caps('help')}",
+                style="danger",
+                callback_data="settings_back_helper",
+            ),
+            styled_button(
+                text=f"🌐 {small_caps('language')}",
+                style="primary",
+                callback_data="LG",
+            ),
+        ],
+    ]
 
+    control_rows = []
     links = get_owner_links()
     link_row = []
     if links.get("updates_url"):
@@ -77,10 +75,10 @@ def private_panel(_, **_kwargs):
             )
         )
     if link_row:
-        buttons.append(link_row)
+        control_rows.append(link_row)
 
     if links.get("custom_url"):
-        buttons.append(
+        control_rows.append(
             [
                 styled_button(
                     text=f"✨ {small_caps(links.get('custom_label') or DEFAULT_LABELS['custom'])}",
@@ -90,8 +88,19 @@ def private_panel(_, **_kwargs):
             ]
         )
 
+    if is_sudo:
+        control_rows.append(
+            [
+                styled_button(
+                    text=f"⚡ {small_caps('admin panel')}",
+                    style="primary",
+                    callback_data="adm_home",
+                )
+            ]
+        )
+
     # Colourless DEVELOPER button fixed at the very bottom row
-    buttons.append(
+    control_rows.append(
         [
             InlineKeyboardButton(
                 text="DEVELOPER",
@@ -99,5 +108,9 @@ def private_panel(_, **_kwargs):
             )
         ]
     )
+    return action_rows, control_rows
 
-    return buttons
+
+def private_panel(_, **_kwargs):
+    action_rows, control_rows = private_panel_groups(_, is_sudo=False)
+    return action_rows + control_rows

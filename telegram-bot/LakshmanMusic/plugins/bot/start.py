@@ -307,32 +307,72 @@ async def start_pm(client, message: Message, _):
                         pass
                 return
 
-    from LakshmanMusic.utils.font import sans_bold
+    from LakshmanMusic.utils.dashboard_video import get_dashboard_video
+    from LakshmanMusic.utils.database import get_active_chats
+    from LakshmanMusic.utils.font import sans_bold, sans_bold_italic, small_caps
+    from LakshmanMusic.utils.inline.start import private_panel_groups
     from LakshmanMusic.utils.rich_ui import play_welcome_animation, send_rich_panel
     from LakshmanMusic.utils.start_intro import play_start_intro
 
     await play_start_intro(message)
     await play_welcome_animation(message.chat.id, sans_bold("WELCOME BACK!"))
 
-    out = private_panel(_)
-    caption = _["start_2"].format(_safe_mention(user), app.mention)
+    is_sudo_user = bool(user and (int(user.id) == int(config.OWNER_ID) or int(user.id) in SUDOERS))
+    action_rows, control_rows = private_panel_groups(_, is_sudo=is_sudo_user)
+
+    bot_display = (getattr(app, "name", None) or "LakshmanMusic").strip()
+    uptime_txt = get_readable_time(int(time.time() - _boot_))
+    try:
+        active_vc_count = len(await get_active_chats())
+    except Exception:
+        active_vc_count = 0
+
+    vid = await get_dashboard_video()
+    hero_id = vid["file_id"] if (vid.get("file_id") and vid.get("enabled")) else ""
+    hero_kind = str(vid.get("kind") or "video")
+
+    title = f"🎵 {sans_bold(bot_display)} ✨"
+    body = (
+        f"<i>{sans_bold_italic('Voice Chat Music Player')} — "
+        f"{small_caps('Fast, HD audio & video streaming for Telegram groups & channels.')}</i>"
+    )
+    table_headers = [small_caps("Feature"), small_caps("Status")]
+    table_rows = [
+        (f"👋 {small_caps('Welcome')}", _safe_mention(user)),
+        (f"🎧 {small_caps('Streaming')}", f"<b>{small_caps('HD Audio & Video')}</b>"),
+        (f"🌐 {small_caps('Sources')}", f"<code>{small_caps('YT · Spotify · More')}</code>"),
+        (f"🎙 {small_caps('Active VCs')}", f"<b>{active_vc_count}</b>"),
+        (f"⏱ {small_caps('Uptime')}", f"<code>{html.escape(str(uptime_txt))}</code>"),
+        (f"🟢 {small_caps('Status')}", f"<b>{small_caps('Online')}</b>"),
+    ]
+    quote_html = (
+        f"💡 {small_caps('Add me to your group, start a Voice Chat & send')} "
+        f"<code>/play</code> {small_caps('to stream instantly!')}"
+    )
+
     res = await send_rich_panel(
         message.chat.id,
-        title=None,
-        body_html=caption,
-        buttons=out,
-        photo_url=config.START_IMG_URL,
-        quote_body=False,
+        title=title,
+        body_html=body,
+        table_headers=table_headers,
+        table_rows=table_rows,
+        quote_html=quote_html,
+        action_buttons=action_rows,
+        control_buttons=control_rows,
+        hero_video_file_id=hero_id,
+        hero_video_kind=hero_kind,
+        heading_level=1,
         typing_effect=False,
         fallback_client=client,
     )
     if not res.get("ok"):
+        caption = _["start_2"].format(_safe_mention(user), app.mention)
         await _reply_photo_safe(
             message,
             photo=config.START_IMG_URL,
             effect_id=random.choice(EFFECT_ID),
             caption=caption,
-            reply_markup=InlineKeyboardMarkup(out),
+            reply_markup=InlineKeyboardMarkup(action_rows + control_rows),
         )
     try:
         if await is_on_off(2) and user:
