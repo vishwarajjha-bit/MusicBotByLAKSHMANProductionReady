@@ -244,9 +244,19 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                 )
             else:
                 buttons = stream_markup(_, chat_id)
-            await CallbackQuery.edit_message_reply_markup(
-                reply_markup=InlineKeyboardMarkup(buttons)
-            )
+            markup = InlineKeyboardMarkup(buttons)
+            mystic = playing[0].get("mystic") if playing else None
+            cb_msg = getattr(CallbackQuery, "message", None)
+            cb_msg_id = getattr(cb_msg, "id", None)
+            if (
+                mystic is not None
+                and getattr(mystic, "is_rich_card", False)
+                and cb_msg_id is not None
+                and mystic.id == cb_msg_id
+            ):
+                await mystic.edit_reply_markup(reply_markup=markup)
+            elif cb_msg is not None and getattr(cb_msg, "reply_markup", None) is not None:
+                await CallbackQuery.edit_message_reply_markup(reply_markup=markup)
         except Exception:
             pass
         if new_state:

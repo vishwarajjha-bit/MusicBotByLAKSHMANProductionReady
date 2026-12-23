@@ -80,6 +80,12 @@ async def init():
     LOGGER("LakshmanMusic").info(
         "Bot started successfully (Rich UI, Live API Switcher, Join-Request Auto-DM, Lazy VC Watchers & Temp Cleanup)."
     )
+    try:
+        from LakshmanMusic.plugins.sudo.restart import notify_post_update_status
+
+        await notify_post_update_status()
+    except Exception:
+        pass
     await idle()
     await app.stop()
     await userbot.stop()

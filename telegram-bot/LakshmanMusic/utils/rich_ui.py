@@ -1137,6 +1137,10 @@ class _RichMessageProxy:
         extra_html: str = "",
         has_photo: bool = False,
         photo_file_id: str = "",
+        photo_url: str = "",
+        photo_bytes: Optional[bytes] = None,
+        photo_name: str = "thumb.png",
+        photo_mime: str = "image/png",
         heading_level: int = 2,
     ) -> None:
         self.id = int(message_id)
@@ -1151,15 +1155,22 @@ class _RichMessageProxy:
         self._extra_html = extra_html
         self._has_photo = bool(has_photo)
         self._photo_file_id = str(photo_file_id or "")
+        self._photo_url = str(photo_url or "")
+        self._photo_bytes = photo_bytes
+        self._photo_name = photo_name or "thumb.png"
+        self._photo_mime = photo_mime or "image/png"
         self._heading_level = int(heading_level)
-        self._can_edit_with_photo: Optional[bool] = None if (has_photo and photo_file_id) else (False if has_photo else True)
+        has_photo_source = bool(self._photo_file_id or self._photo_url or self._photo_bytes)
+        self._can_edit_with_photo: Optional[bool] = (
+            True if not has_photo else (None if has_photo_source else False)
+        )
 
     async def _push_edit(self) -> bool:
         """Edit the Rich HTML card in-place without ever accidentally stripping its photo."""
         if self._has_photo and self._can_edit_with_photo is False:
             return False
 
-        use_photo = bool(self._has_photo and self._photo_file_id)
+        use_photo = bool(self._has_photo and (self._photo_file_id or self._photo_url or self._photo_bytes))
         rich_html = _build_music_card_rich_html(
             self._heading,
             self._table_rows,
@@ -1169,28 +1180,52 @@ class _RichMessageProxy:
             heading_level=self._heading_level,
         )
         rich_msg: Dict[str, Any] = {"html": rich_html}
-        if use_photo:
-            rich_msg["media"] = [
-                {"id": "np_thumb", "media": {"type": "photo", "media": self._photo_file_id}}
-            ]
+        ok = False
+        data: Dict[str, Any] = {}
 
-        ok, data = await _bot_api_post(
-            "editMessageText",
-            {
-                "chat_id": self.chat.id,
-                "message_id": self.id,
-                "rich_message": rich_msg,
-            },
-        )
+        if use_photo and not self._photo_file_id and not self._photo_url and self._photo_bytes:
+            rich_msg["media"] = [
+                {"id": "np_thumb", "media": {"type": "photo", "media": "attach://np_thumb"}}
+            ]
+            ok, data = await _bot_api_post_multipart(
+                "editMessageText",
+                {
+                    "chat_id": str(self.chat.id),
+                    "message_id": str(self.id),
+                    "rich_message": json.dumps(rich_msg),
+                },
+                {"np_thumb": (self._photo_name, self._photo_bytes, self._photo_mime)},
+            )
+        else:
+            if use_photo:
+                media_ref = self._photo_file_id or self._photo_url
+                rich_msg["media"] = [
+                    {"id": "np_thumb", "media": {"type": "photo", "media": media_ref}}
+                ]
+            ok, data = await _bot_api_post(
+                "editMessageText",
+                {
+                    "chat_id": self.chat.id,
+                    "message_id": self.id,
+                    "rich_message": rich_msg,
+                },
+            )
+
         if ok:
             if use_photo:
                 self._can_edit_with_photo = True
+                if not self._photo_file_id:
+                    found_id = _extract_photo_file_id_from_result(data.get("result"))
+                    if found_id:
+                        self._photo_file_id = found_id
+                        self._photo_bytes = None  # Free RAM once Telegram gives us a file_id
             return True
         err_desc = str(data.get("description") or data)
         if "not modified" in err_desc.lower():
             return True
         if use_photo:
             self._can_edit_with_photo = False
+            self._photo_bytes = None
             LOGGER.warning("editMessageText on Rich music card with photo rejected (chat=%s): %s", self.chat.id, err_desc)
         else:
             LOGGER.debug("editMessageText on Rich music card failed (chat=%s): %s", self.chat.id, err_desc)
@@ -1287,10 +1322,13 @@ async def send_rich_music_card(
         ok = False
         data: Dict[str, Any] = {}
 
+        photo_bytes_local: Optional[bytes] = None
+        photo_name_local = os.path.basename(photo_str) or "thumb.png"
+        photo_mime_local = _guess_image_mime(photo_str)
         if is_local:
             try:
                 with open(photo_str, "rb") as fp:
-                    photo_bytes = fp.read()
+                    photo_bytes_local = fp.read()
                 rich_msg_obj = {
                     "html": rich_html,
                     "media": [{"id": "np_thumb", "media": {"type": "photo", "media": "attach://np_thumb"}}],
@@ -1304,7 +1342,7 @@ async def send_rich_music_card(
                 ok, data = await _bot_api_post_multipart(
                     "sendRichMessage",
                     form_data,
-                    {"np_thumb": (os.path.basename(photo_str) or "thumb.png", photo_bytes, _guess_image_mime(photo_str))},
+                    {"np_thumb": (photo_name_local, photo_bytes_local, photo_mime_local)},
                 )
             except Exception as exc:
                 LOGGER.warning("sendRichMessage music card local photo read failed (%s): %s", photo_str, exc)
@@ -1333,6 +1371,8 @@ async def send_rich_music_card(
                     except Exception:
                         pass
                 photo_file_id = _extract_photo_file_id_from_result(result) if has_photo else ""
+                if has_photo and not photo_file_id:
+                    LOGGER.debug("sendRichMessage music card returned no file_id (keys=%s)", list(result.keys()))
                 return _RichMessageProxy(
                     chat_id=int(chat_id),
                     message_id=msg_id,
@@ -1343,6 +1383,10 @@ async def send_rich_music_card(
                     extra_html=extra_html,
                     has_photo=has_photo,
                     photo_file_id=photo_file_id,
+                    photo_url=photo_str if is_url else "",
+                    photo_bytes=None if photo_file_id else photo_bytes_local,
+                    photo_name=photo_name_local,
+                    photo_mime=photo_mime_local,
                     heading_level=heading_level,
                 )
         else:
