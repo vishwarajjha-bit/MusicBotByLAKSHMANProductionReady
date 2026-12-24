@@ -11,6 +11,12 @@ from LakshmanMusic.utils.inline.buttons import styled_button
 from LakshmanMusic.utils.owner_links import DEFAULT_LABELS, get_owner_links
 
 
+def _format_slot_button_text(raw_label: str, default_label: str) -> str:
+    """Use saved slot label (preserving any leading emoji) without doubling emojis."""
+    text = (raw_label or "").strip() or default_label
+    return text
+
+
 def start_panel(_):
     links = get_owner_links()
     row = [
@@ -21,9 +27,13 @@ def start_panel(_):
         ),
     ]
     if links.get("support_url"):
+        support_label = _format_slot_button_text(
+            links.get("support_label", ""),
+            DEFAULT_LABELS["support"],
+        )
         row.append(
             styled_button(
-                text=_["S_B_2"],
+                text=support_label,
                 style="primary",
                 url=links["support_url"],
             )
@@ -61,7 +71,10 @@ def private_panel_groups(_, is_sudo: bool = False):
     if links.get("updates_url"):
         link_row.append(
             styled_button(
-                text=f"📢 {small_caps(links.get('updates_label') or DEFAULT_LABELS['updates'])}",
+                text=_format_slot_button_text(
+                    links.get("updates_label", ""),
+                    DEFAULT_LABELS["updates"],
+                ),
                 style="primary",
                 url=links["updates_url"],
             )
@@ -69,7 +82,10 @@ def private_panel_groups(_, is_sudo: bool = False):
     if links.get("support_url"):
         link_row.append(
             styled_button(
-                text=f"💬 {small_caps(DEFAULT_LABELS['support'])}",
+                text=_format_slot_button_text(
+                    links.get("support_label", ""),
+                    DEFAULT_LABELS["support"],
+                ),
                 style="success",
                 url=links["support_url"],
             )
@@ -81,7 +97,10 @@ def private_panel_groups(_, is_sudo: bool = False):
         control_rows.append(
             [
                 styled_button(
-                    text=f"✨ {small_caps(links.get('custom_label') or DEFAULT_LABELS['custom'])}",
+                    text=_format_slot_button_text(
+                        links.get("custom_label", ""),
+                        DEFAULT_LABELS["custom"],
+                    ),
                     style="success",
                     url=links["custom_url"],
                 )
@@ -95,7 +114,12 @@ def private_panel_groups(_, is_sudo: bool = False):
                     text=f"⚡ {small_caps('admin panel')}",
                     style="primary",
                     callback_data="adm_home",
-                )
+                ),
+                styled_button(
+                    text=f"🔗 {small_caps('bot links')}",
+                    style="primary",
+                    callback_data="owner_links_menu",
+                ),
             ]
         )
 

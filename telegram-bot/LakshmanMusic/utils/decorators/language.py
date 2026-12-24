@@ -10,7 +10,7 @@
 from LakshmanMusic import app
 from LakshmanMusic.misc import SUDOERS
 from LakshmanMusic.utils.database import get_lang, is_maintenance
-from config import SUPPORT_CHAT
+from LakshmanMusic.utils.owner_links import get_safe_support_url
 from strings import get_string
 
 
@@ -19,7 +19,7 @@ def language(mystic):
         if await is_maintenance() is False:
             if not message.from_user or message.from_user.id not in SUDOERS:
                 return await message.reply_text(
-                    text=f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ <a href={SUPPORT_CHAT}>sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a> ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
+                    text=f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ <a href={get_safe_support_url(app.username)}>sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a> ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
                     disable_web_page_preview=True,
                 )
         try:

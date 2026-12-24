@@ -35,6 +35,7 @@ from LakshmanMusic.utils.database import (
 from LakshmanMusic.utils.decorators.language import languageCB
 from LakshmanMusic.utils.formatters import seconds_to_min
 from LakshmanMusic.utils.inline import close_markup, stream_markup, stream_markup_timer
+from LakshmanMusic.utils.owner_links import get_safe_support_url
 from LakshmanMusic.utils.stream.autoclear import auto_clean
 from LakshmanMusic.utils.thumbnails import get_thumb
 from config import (
@@ -417,15 +418,15 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             vid_r = str(head.get("vidid") or "")
             if vid_r == "telegram":
                 img_r = TELEGRAM_AUDIO_URL if str(head.get("streamtype")) == "audio" else TELEGRAM_VIDEO_URL
-                link_r = config.SUPPORT_CHAT
+                link_r = get_safe_support_url(app.username)
             elif vid_r == "soundcloud":
                 img_r = SOUNCLOUD_IMG_URL
-                link_r = config.SUPPORT_CHAT
+                link_r = get_safe_support_url(app.username)
             elif str(head.get("file") or "").startswith("index_"):
                 img_r = STREAM_IMG_URL
                 link_r = ""
             else:
-                link_r = f"https://t.me/{app.username}?start=info_{vid_r}" if vid_r else config.SUPPORT_CHAT
+                link_r = f"https://t.me/{app.username}?start=info_{vid_r}" if vid_r else get_safe_support_url(app.username)
                 try:
                     img_r = await get_thumb(vid_r, title=title_r, duration=dur_r)
                 except Exception:
@@ -643,7 +644,7 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                         else TELEGRAM_VIDEO_URL
                     ),
                     _["stream_1"].format(
-                        config.SUPPORT_CHAT, html.escape(title[:23]), duration, user
+                        get_safe_support_url(app.username), html.escape(title[:23]), duration, user
                     ),
                     InlineKeyboardMarkup(button),
                 )
@@ -659,7 +660,7 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                         else TELEGRAM_VIDEO_URL
                     ),
                     _["stream_1"].format(
-                        config.SUPPORT_CHAT, html.escape(title[:23]), duration, user
+                        get_safe_support_url(app.username), html.escape(title[:23]), duration, user
                     ),
                     InlineKeyboardMarkup(button),
                 )
@@ -892,13 +893,13 @@ async def queue_play_now_cb(client, query):
                     query.message.chat.id,
                     query.message.id,
                     title=f"▶️ {sans_bold('PLAYING NOW')}",
-                    table_headers=[small_caps("Field"), small_caps("Details")],
                     table_rows=[
-                        (f"🎵 {small_caps('Title')}", title_html),
+                        (f"🎵 {small_caps('Title')}", f"<b>{title_html}</b>"),
                         (f"🔁 {small_caps('Queue')}", small_caps("Remaining tracks stay in serial order")),
                     ],
-                    control_buttons=[[styled_button(f"✖ {small_caps('close')}", style="danger", callback_data="close")]],
-                    heading_level=2,
+                    action_buttons=[[styled_button(f"✖ {small_caps('close')}", style="danger", callback_data="close")]],
+                    heading_level=3,
+                    rich_layout="clean",
                     disable_web_page_preview=True,
                 )
         except Exception:

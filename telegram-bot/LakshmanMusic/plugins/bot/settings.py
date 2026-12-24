@@ -125,7 +125,7 @@ async def support(client, CallbackQuery, _):
     if links.get("support_url"):
         link_row.append(
             styled_button(
-                text=DEFAULT_LABELS["support"],
+                text=links.get("support_label") or DEFAULT_LABELS["support"],
                 style="success",
                 url=links["support_url"],
             )

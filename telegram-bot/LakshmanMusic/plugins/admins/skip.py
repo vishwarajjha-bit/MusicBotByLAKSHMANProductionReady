@@ -20,6 +20,7 @@ from LakshmanMusic.utils.database import get_autoplay, get_loop, record_played_t
 from LakshmanMusic.utils.decorators import AdminRightsCheck
 from LakshmanMusic.utils.group_controls import schedule_ephemeral_delete
 from LakshmanMusic.utils.inline import close_markup, stream_markup
+from LakshmanMusic.utils.owner_links import get_safe_support_url
 from LakshmanMusic.utils.stream.autoclear import auto_clean
 from LakshmanMusic.utils.thumbnails import get_thumb
 from config import BANNED_USERS
@@ -334,7 +335,7 @@ async def _skip_locked(cli, message: Message, _, chat_id):
                     else config.TELEGRAM_VIDEO_URL
                 ),
                 _["stream_1"].format(
-                    config.SUPPORT_CHAT, title[:23], check[0]["dur"], user
+                    get_safe_support_url(app.username), title[:23], check[0]["dur"], user
                 ),
                 InlineKeyboardMarkup(button),
             )
@@ -351,7 +352,7 @@ async def _skip_locked(cli, message: Message, _, chat_id):
                     else config.TELEGRAM_VIDEO_URL
                 ),
                 _["stream_1"].format(
-                    config.SUPPORT_CHAT, title[:23], check[0]["dur"], user
+                    get_safe_support_url(app.username), title[:23], check[0]["dur"], user
                 ),
                 InlineKeyboardMarkup(button),
             )

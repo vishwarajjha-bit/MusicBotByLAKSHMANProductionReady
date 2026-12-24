@@ -35,6 +35,7 @@ from LakshmanMusic.utils.database import (
 from LakshmanMusic.utils.font import small_caps
 from LakshmanMusic.utils.inline import close_markup, stream_markup
 from LakshmanMusic.utils.inline.buttons import styled_button
+from LakshmanMusic.utils.owner_links import get_safe_support_url
 from LakshmanMusic.utils.stream.autoclear import auto_clean
 from LakshmanMusic.utils.thumbnails import get_thumb
 from LakshmanMusic.utils.vc_features import render_vote_progress, voteskip_tracker
@@ -181,7 +182,7 @@ async def _perform_community_skip_locked(chat_id: int, notify_chat_id: int) -> s
 
     button = stream_markup(_, chat_id)
     cap = _["stream_1"].format(
-        f"https://t.me/{app.username}?start=info_{videoid}" if videoid else config.SUPPORT_CHAT,
+        f"https://t.me/{app.username}?start=info_{videoid}" if videoid else get_safe_support_url(app.username),
         title[:23],
         head.get("dur", "0:00"),
         user,

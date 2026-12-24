@@ -1,9 +1,9 @@
 """
 Persistent MongoDB-backed links manager for LakshmanMusic DM & group panels.
-Manages the 3 configurable link buttons:
-  - updates: customizable label + URL
-  - support: fixed non-customizable label + URL
-  - custom:  customizable label + URL
+Manages the 3 configurable link buttons with a fast in-memory cache:
+  - updates: Updates channel button (customizable label + URL)
+  - support: Support chat/group button (customizable label + URL)
+  - custom:  Custom link / Owner button (customizable label + URL)
 """
 
 from __future__ import annotations
@@ -24,8 +24,16 @@ DEFAULT_LABELS = {
     "custom": "🔗 ʟɪɴᴋ",
 }
 
-# Only Updates and Custom Link allow customizable button titles; Support keeps its fixed label.
-CUSTOMIZABLE_LABEL_SLOTS = frozenset({"updates", "custom"})
+# All 3 slots support optional custom titles via "Title | URL".
+CUSTOMIZABLE_LABEL_SLOTS = frozenset({"updates", "support", "custom"})
+
+# Known hardcoded upstream template handles ignored during initial env bootstrap.
+_UPSTREAM_PLACEHOLDERS = (
+    "thealoneteam",
+    "theteamalone",
+)
+
+_CLEAR_KEYWORDS = frozenset({"off", "none", "clear", "remove", "hide", "-"})
 
 _CACHE: Dict[str, str] = {
     "updates_url": "",
@@ -37,29 +45,40 @@ _CACHE: Dict[str, str] = {
 }
 
 _USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,31}$")
-_TME_RE = re.compile(r"^(?:t\.me|telegram\.me)/.+", re.IGNORECASE)
+_TME_RE = re.compile(r"^(?:t\.me|telegram\.me)/\S+$", re.IGNORECASE)
+
+
+def _is_upstream_default(url: str) -> bool:
+    """Return True if a bootstrapped env URL points to known upstream template repos."""
+    low = (url or "").strip().lower()
+    if not low:
+        return False
+    return any(handle in low for handle in _UPSTREAM_PLACEHOLDERS)
 
 
 def slot_allows_custom_label(slot: str) -> bool:
-    """Return True only for slots that allow customizable button names (updates, custom)."""
+    """Return True when the given slot permits a custom button title."""
     return slot in CUSTOMIZABLE_LABEL_SLOTS
 
 
 def normalize_link(raw: str) -> Optional[str]:
     """
     Normalize a user-supplied Telegram handle, invite link, or web URL.
-    Returns "" when clearing/hiding ('off', 'none', 'clear', 'remove', '-').
+    Returns "" when clearing/hiding ('off', 'none', 'clear', 'remove', 'hide', '-').
     Returns None if the input is invalid.
     """
     value = (raw or "").strip()
     if not value:
         return None
 
-    if value.lower() in {"off", "none", "clear", "remove", "hide", "-"}:
+    if value.lower() in _CLEAR_KEYWORDS:
         return ""
 
+    if any(ch.isspace() for ch in value):
+        return None
+
     if value.startswith("@"):
-        handle = value[1:].strip()
+        handle = value[1:]
         if _USERNAME_RE.match(handle):
             return f"https://t.me/{handle}"
         return None
@@ -85,16 +104,16 @@ def parse_label_and_url(
 ) -> Tuple[Optional[str], Optional[str]]:
     """
     Parse user input for a link button:
-      - 'off' / 'clear' -> ('', default_label)
-      - 'Title | https://...' -> ('https://...', 'Title') when allow_custom_label=True
-        (rejected when allow_custom_label=False, e.g. for Support)
+      - 'off' / 'none' / 'clear' / 'remove' / 'hide' / '-' -> ('', default_label)
+      - 'Title | https://...' -> ('https://...', 'Title'[:32]) when allow_custom_label=True
       - 'https://...' or '@handle' -> ('https://...', default_label)
+    Returns (None, None) when invalid.
     """
     text = (raw or "").strip()
     if not text:
         return None, None
 
-    if text.lower() in {"off", "none", "clear", "remove", "hide", "-"}:
+    if text.lower() in _CLEAR_KEYWORDS:
         return "", default_label
 
     if "|" in text:
@@ -114,7 +133,7 @@ def parse_label_and_url(
 
 
 def parse_slot_input(slot: str, raw: str) -> Tuple[Optional[str], Optional[str]]:
-    """Parse link (and optional title for updates/custom only) for a specific button slot."""
+    """Parse link (and optional custom button title) for a specific button slot."""
     if slot not in DEFAULT_LABELS:
         raise ValueError(f"Unsupported link slot: {slot}")
     return parse_label_and_url(
@@ -124,21 +143,40 @@ def parse_slot_input(slot: str, raw: str) -> Tuple[Optional[str], Optional[str]]
     )
 
 
+def _sanitized_env_default(raw_env: Optional[str]) -> str:
+    candidate = (raw_env or "").strip()
+    if not candidate or _is_upstream_default(candidate):
+        return ""
+    return candidate
+
+
 def _apply_doc(doc: Optional[Dict[str, Any]]) -> None:
-    env_updates = (config.SUPPORT_CHANNEL or "").strip()
-    env_support = (config.SUPPORT_CHAT or "").strip()
+    env_updates = _sanitized_env_default(getattr(config, "SUPPORT_CHANNEL", ""))
+    env_support = _sanitized_env_default(getattr(config, "SUPPORT_CHAT", ""))
 
     doc = doc or {}
-    _CACHE["updates_url"] = str(doc.get("updates_url", env_updates) or "").strip()
-    _CACHE["updates_label"] = str(doc.get("updates_label") or DEFAULT_LABELS["updates"]).strip()
-    _CACHE["support_url"] = str(doc.get("support_url", env_support) or "").strip()
-    # Support label is strictly fixed (never customizable, even if an older DB record stored one)
-    _CACHE["support_label"] = DEFAULT_LABELS["support"]
-    _CACHE["custom_url"] = str(doc.get("custom_url", "") or "").strip()
-    _CACHE["custom_label"] = str(doc.get("custom_label") or DEFAULT_LABELS["custom"]).strip()
+
+    if "updates_url" in doc:
+        _CACHE["updates_url"] = str(doc.get("updates_url") or "").strip()
+    else:
+        _CACHE["updates_url"] = env_updates
+    _CACHE["updates_label"] = str(doc.get("updates_label") or DEFAULT_LABELS["updates"]).strip()[:32] or DEFAULT_LABELS["updates"]
+
+    if "support_url" in doc:
+        _CACHE["support_url"] = str(doc.get("support_url") or "").strip()
+    else:
+        _CACHE["support_url"] = env_support
+    _CACHE["support_label"] = str(doc.get("support_label") or DEFAULT_LABELS["support"]).strip()[:32] or DEFAULT_LABELS["support"]
+
+    if "custom_url" in doc:
+        _CACHE["custom_url"] = str(doc.get("custom_url") or "").strip()
+    else:
+        _CACHE["custom_url"] = ""
+    _CACHE["custom_label"] = str(doc.get("custom_label") or DEFAULT_LABELS["custom"]).strip()[:32] or DEFAULT_LABELS["custom"]
 
 
 async def load_owner_links() -> Dict[str, str]:
+    """Load saved bot links from MongoDB once at startup into the in-memory cache."""
     try:
         doc = await _COLLECTION.find_one({"_id": _DOC_ID})
     except Exception:
@@ -148,12 +186,12 @@ async def load_owner_links() -> Dict[str, str]:
 
 
 def get_owner_links() -> Dict[str, str]:
-    data = dict(_CACHE)
-    data["support_label"] = DEFAULT_LABELS["support"]
-    return data
+    """Return a shallow copy of the cached links (zero DB queries per /start)."""
+    return dict(_CACHE)
 
 
 def get_safe_support_url(bot_username: Optional[str] = None) -> str:
+    """Return a guaranteed non-empty safe fallback URL."""
     links = get_owner_links()
     for key in ("support_url", "updates_url", "custom_url"):
         val = (links.get(key) or "").strip()
@@ -165,16 +203,17 @@ def get_safe_support_url(bot_username: Optional[str] = None) -> str:
 
 
 async def set_owner_link(slot: str, url: str, label: Optional[str] = None) -> Dict[str, str]:
+    """Update a single link slot in memory immediately and persist to MongoDB."""
     if slot not in DEFAULT_LABELS:
         raise ValueError(f"Unsupported link slot: {slot}")
 
-    if slot_allows_custom_label(slot):
-        clean_label = (label or DEFAULT_LABELS[slot]).strip()[:32] or DEFAULT_LABELS[slot]
+    if label is None:
+        clean_label = (_CACHE.get(f"{slot}_label") or DEFAULT_LABELS[slot]).strip()[:32] or DEFAULT_LABELS[slot]
     else:
-        clean_label = DEFAULT_LABELS[slot]
+        clean_label = label.strip()[:32] or DEFAULT_LABELS[slot]
 
     update_fields = {
-        f"{slot}_url": url.strip(),
+        f"{slot}_url": (url or "").strip(),
         f"{slot}_label": clean_label,
     }
     _CACHE.update(update_fields)
@@ -187,6 +226,7 @@ async def set_owner_link(slot: str, url: str, label: Optional[str] = None) -> Di
 
 
 async def clear_all_owner_links() -> Dict[str, str]:
+    """Hide all 3 link buttons and reset their labels to defaults."""
     update_fields = {
         "updates_url": "",
         "updates_label": DEFAULT_LABELS["updates"],

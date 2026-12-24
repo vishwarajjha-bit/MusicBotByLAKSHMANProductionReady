@@ -147,14 +147,14 @@ async def _send_rich_queue_added_card(
     res = await send_rich_panel(
         int(original_chat_id),
         title=f"🧾 {sans_bold(f'ADDED TO QUEUE #{position}')}",
-        table_headers=[small_caps("Field"), small_caps("Details")],
         table_rows=[
-            (f"🎵 {small_caps('Title')}", title_html),
+            (f"🎵 {small_caps('Title')}", f"<b>{title_html}</b>"),
             (f"⏱ {small_caps('Duration')}", f"<code>{safe_dur}</code>"),
             (f"🥀 {small_caps('Requested By')}", str(user_name or "")),
         ],
-        control_buttons=[btn_row],
-        heading_level=2,
+        action_buttons=[btn_row],
+        heading_level=3,
+        rich_layout="clean",
         disable_web_page_preview=True,
         fallback_client=app,
     )

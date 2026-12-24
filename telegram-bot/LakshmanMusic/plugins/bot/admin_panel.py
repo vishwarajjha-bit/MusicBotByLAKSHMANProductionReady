@@ -69,6 +69,15 @@ def clear_admin_pending_state(user_id: int) -> None:
     _PENDING_ACTION.pop(int(user_id), None)
 
 
+def _clear_owner_link_pending(user_id: int) -> None:
+    try:
+        from LakshmanMusic.plugins.bot.owner_links import _PENDING_SLOT
+
+        _PENDING_SLOT.pop(int(user_id), None)
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------------------
 # View Builders (Pure Rich HTML + Button Rows)
 # ---------------------------------------------------------------------------
@@ -328,12 +337,15 @@ def _build_controls_view(user_id: int):
 def _build_links_intro_view():
     title = f"🔗 {small_caps('bot links & start intro')}"
     body = (
-        f"• <code>/links</code> — Configure Updates, Support & Custom buttons\n"
+        f"• <code>/links</code> · <code>/ownersettings</code> — Manage Updates, Support & Custom buttons\n"
         f"• <code>/setupdates</code> / <code>/setsupport</code> / <code>/setcustom</code>\n"
         f"• <code>/startintro</code> — Configure 3s /start intro emoji/sticker\n"
         f"• Bottom <b>DEVELOPER</b> button stays fixed & colourless."
     )
-    buttons = [[rich_button("⬅ Back to Admin", callback_data="adm_home", style="primary")]]
+    buttons = [
+        [rich_button(f"🔗 {small_caps('Manage Bot Links')}", callback_data="owner_links_menu", style="success")],
+        [rich_button("⬅ Back to Admin", callback_data="adm_home", style="primary")],
+    ]
     return title, body, buttons
 
 
@@ -444,6 +456,7 @@ async def cb_admin_router(client, query: CallbackQuery):
         )
 
     if data == "adm_api_set":
+        _clear_owner_link_pending(uid)
         _PENDING_ACTION[int(uid)] = {"step": "api_url"}
         await query.answer()
         return await edit_rich_panel(
@@ -548,6 +561,7 @@ async def cb_admin_router(client, query: CallbackQuery):
         return await edit_rich_panel(chat_id, msg_id, title=t, body_html=b, buttons=btns)
 
     if data == "adm_dm_btn_add":
+        _clear_owner_link_pending(uid)
         _PENDING_ACTION[int(uid)] = {"step": "autodm_add_btn"}
         await query.answer()
         return await edit_rich_panel(
@@ -584,6 +598,7 @@ async def cb_admin_router(client, query: CallbackQuery):
         )
 
     if data == "adm_video_upload":
+        _clear_owner_link_pending(uid)
         _PENDING_ACTION[int(uid)] = {"step": "dashboard_video"}
         await query.answer()
         return await edit_rich_panel(
@@ -630,6 +645,13 @@ async def admin_panel_text_input(client, message: Message):
     state = _PENDING_ACTION.get(uid)
     if not state or not _is_admin_user(uid):
         return
+    try:
+        from LakshmanMusic.plugins.bot.owner_links import _PENDING_SLOT
+
+        if _PENDING_SLOT.get(uid):
+            return
+    except Exception:
+        pass
 
     step = state.get("step")
     text = str(message.text or "").strip()

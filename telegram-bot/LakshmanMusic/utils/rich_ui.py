@@ -239,13 +239,23 @@ def _table_to_rich_html(headers: Sequence[str], rows: Sequence[Tuple[str, str]])
 
 
 def _table_to_fallback_html(headers: Sequence[str], rows: Sequence[Tuple[str, str]]) -> str:
+    """Render sleek key-value HTML lines (no ugly <pre> copy box or ASCII dashes)."""
     lines: List[str] = []
-    if headers:
-        lines.append(" │ ".join(_strip_html(h) for h in headers))
-        lines.append("─" * 28)
     for k_html, v_html in rows:
-        lines.append(f"{_strip_html(k_html)} : {_strip_html(v_html)}")
-    return f"<pre>{html.escape(chr(10).join(lines))}</pre>"
+        k_norm = _escape_stray_html_chars(_normalize_bot_api_html(k_html).strip())
+        v_norm = _escape_stray_html_chars(_normalize_bot_api_html(v_html).strip())
+        lines.append(f"<b>{k_norm}</b> · {v_norm}")
+    return "\n".join(lines)
+
+
+def _table_to_clean_rich_html(rows: Sequence[Tuple[str, str]]) -> str:
+    """Render sleek open-canvas Rich UI key-value lines (no <pre>, no <blockquote>, no <table>)."""
+    lines: List[str] = []
+    for k_html, v_html in rows:
+        k_norm = _escape_stray_html_chars(_normalize_bot_api_html(k_html).strip())
+        v_norm = _escape_stray_html_chars(_normalize_bot_api_html(v_html).strip())
+        lines.append(f"<b>{k_norm}</b> · {v_norm}")
+    return f"<p>{'<br>'.join(lines)}</p>" if lines else ""
 
 
 def _build_rich_html(
@@ -263,22 +273,36 @@ def _build_rich_html(
     heading_level: int = 2,
     embed_buttons: bool = True,
     align: str = "center",
+    use_table: bool = True,
+    include_hr: bool = True,
 ) -> str:
-    """Build genuine Telegram Bot API 10.1+ Rich HTML payload (supports hero video & split action/control groups)."""
+    """Build genuine Telegram Bot API 10.1+ Rich HTML payload (supports hero video, native tables, clean cards & split action/control groups)."""
     parts: List[str] = []
     if title:
         lvl = max(1, min(6, int(heading_level)))
-        parts.append(f"<h{lvl}>{_normalize_bot_api_html(title)}</h{lvl}>")
+        safe_title = _escape_stray_html_chars(_normalize_bot_api_html(title).strip())
+        parts.append(f"<h{lvl}>{safe_title}</h{lvl}>")
     if hero_video_file_id:
         scheme = "animation" if hero_video_kind == "animation" else "video"
         parts.append(f'<video src="tg://{scheme}?id=dash_hero_video"></video>')
-    clean_body = _normalize_bot_api_html(str(body_html or "").strip())
+    clean_body = _escape_stray_html_chars(_normalize_bot_api_html(str(body_html or "").strip()))
     if clean_body:
         parts.append(f"<p>{clean_body.replace(chr(10), '<br>')}</p>")
     if table_rows:
-        parts.append("<hr>")
-        norm_rows = [(_normalize_bot_api_html(k), _normalize_bot_api_html(v)) for k, v in table_rows]
-        parts.append(_table_to_rich_html(table_headers or (), norm_rows))
+        if include_hr:
+            parts.append("<hr>")
+        if use_table:
+            norm_headers = [_escape_stray_html_chars(_normalize_bot_api_html(h).strip()) for h in (table_headers or ())]
+            norm_rows = [
+                (
+                    _escape_stray_html_chars(_normalize_bot_api_html(k).strip()),
+                    _escape_stray_html_chars(_normalize_bot_api_html(v).strip()),
+                )
+                for k, v in table_rows
+            ]
+            parts.append(_table_to_rich_html(norm_headers, norm_rows))
+        else:
+            parts.append(_table_to_clean_rich_html(table_rows))
 
     def _emit_button_rows(rows: List[List[Dict[str, Any]]]) -> None:
         for row in rows:
@@ -289,11 +313,13 @@ def _build_rich_html(
     if embed_buttons and action_rows:
         _emit_button_rows(action_rows)
     if quote_html:
-        parts.append(f"<blockquote>{_normalize_bot_api_html(quote_html).replace(chr(10), '<br>')}</blockquote>")
+        safe_quote = _escape_stray_html_chars(_normalize_bot_api_html(quote_html).strip())
+        parts.append(f"<blockquote>{safe_quote.replace(chr(10), '<br>')}</blockquote>")
     if embed_buttons:
         tail_rows = control_rows if (action_rows or control_rows) else button_rows
         if tail_rows:
-            parts.append("<hr>")
+            if include_hr and (action_rows or quote_html or (use_table and table_rows)):
+                parts.append("<hr>")
             _emit_button_rows(tail_rows)
     return "\n".join(p for p in parts if p)
 
@@ -561,6 +587,7 @@ async def send_rich_panel(
     photo_name: str = "card.png",
     expandable: bool = False,
     typing_effect: bool = False,
+    rich_layout: str = "table",
     disable_web_page_preview: bool = True,
     reply_to_message_id: Optional[int] = None,
     fallback_client: Any = None,
@@ -658,8 +685,9 @@ async def send_rich_panel(
             if ok:
                 return {"ok": True, "mode": "photo_html_plain_btn", "result": data.get("result")}
 
-    # 2. Text Rich Panels: Bot API 10.1+ Rich HTML with optional hero video, native tables & embedded <tg-button-row>
+    # 2. Text Rich Panels: Bot API 10.1+ Rich HTML with optional hero video, native tables/clean rows & embedded <tg-button-row>
     if not photo_bytes and not photo_url and _RICH_SUPPORTED is not False:
+        prefer_table = rich_layout != "clean"
         rich_html = _build_rich_html(
             title,
             body_html,
@@ -673,6 +701,8 @@ async def send_rich_panel(
             hero_video_kind=hero_video_kind,
             heading_level=heading_level,
             embed_buttons=True,
+            use_table=prefer_table,
+            include_hr=True,
         )
         rich_msg_obj: Dict[str, Any] = {"html": rich_html}
         if hero_video_file_id:
@@ -695,9 +725,12 @@ async def send_rich_panel(
         LOGGER.warning("sendRichMessage (rich_html) rejected (chat=%s): %s", chat_id, err_desc)
         if _is_permanent_peer_error(err_low):
             return {"ok": False, "error": err_desc}
-        if hero_video_file_id and "method not found" not in err_low:
-            # Retry Rich HTML without inline video tag; send video right above if rejected
-            rich_no_vid = _build_rich_html(
+        if "method not found" in err_low:
+            _RICH_SUPPORTED = False
+        else:
+            # Retry sendRichMessage with ultra-compatible clean Rich HTML (no <table>, no <hr>, no inline video)
+            # so RGB buttons stay INSIDE the Rich UI bubble!
+            rich_clean = _build_rich_html(
                 title,
                 body_html,
                 btn_rows,
@@ -708,19 +741,25 @@ async def send_rich_panel(
                 quote_html=quote_html,
                 heading_level=heading_level,
                 embed_buttons=True,
+                use_table=False,
+                include_hr=False,
             )
-            ok2, data2 = await _bot_api_post(
-                "sendRichMessage",
-                {"chat_id": int(chat_id), "rich_message": {"html": rich_no_vid}},
-            )
+            retry_payload: Dict[str, Any] = {
+                "chat_id": int(chat_id),
+                "rich_message": {"html": rich_clean},
+            }
+            if reply_to_message_id:
+                retry_payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
+            ok2, data2 = await _bot_api_post("sendRichMessage", retry_payload)
             if ok2:
                 _RICH_SUPPORTED = True
-                return {"ok": True, "mode": "rich_html_no_video", "result": data2.get("result")}
+                return {"ok": True, "mode": "rich_html_clean", "result": data2.get("result")}
             err2 = str(data2.get("description") or data2)
+            LOGGER.warning("sendRichMessage (rich_html_clean) rejected (chat=%s): %s", chat_id, err2)
             if _is_permanent_peer_error(err2):
                 return {"ok": False, "error": err2}
-        if "method not found" in err_low:
-            _RICH_SUPPORTED = False
+            if "method not found" in err2.lower():
+                _RICH_SUPPORTED = False
 
     # 2b. Video/GIF caption fallback if hero_video_file_id is set and Rich HTML wasn't used
     if hero_video_file_id and not photo_bytes and not photo_url and len(html_text) <= 1024:
@@ -812,9 +851,10 @@ async def edit_rich_panel(
     quote_body: bool = False,
     heading_level: int = 1,
     expandable: bool = False,
+    rich_layout: str = "table",
     disable_web_page_preview: bool = True,
 ) -> Dict[str, Any]:
-    """Edit an existing Rich HTML panel in-place (with HTML + RGB keyboard fallback)."""
+    """Edit an existing Rich HTML panel in-place (with clean Rich retry + HTML fallback)."""
     global _RICH_SUPPORTED
 
     act_rows = serialize_button_rows(action_buttons)
@@ -832,6 +872,7 @@ async def edit_rich_panel(
 
     # 1. Try Bot API 10.1+ editMessageText with rich_message.html
     if _RICH_SUPPORTED is not False:
+        prefer_table = rich_layout != "clean"
         rich_html = _build_rich_html(
             title,
             body_html,
@@ -843,6 +884,8 @@ async def edit_rich_panel(
             quote_html=quote_html,
             heading_level=heading_level,
             embed_buttons=True,
+            use_table=prefer_table,
+            include_hr=True,
         )
         ok, data = await _bot_api_post(
             "editMessageText",
@@ -852,8 +895,36 @@ async def edit_rich_panel(
                 "rich_message": {"html": rich_html},
             },
         )
-        if ok or ("not modified" in str(data.get("description") or "").lower()):
+        err_desc = str(data.get("description") or "")
+        if ok or ("not modified" in err_desc.lower()):
             return {"ok": True, "mode": "rich_html", "result": data.get("result")}
+        if "method not found" in err_desc.lower():
+            _RICH_SUPPORTED = False
+        else:
+            rich_clean = _build_rich_html(
+                title,
+                body_html,
+                btn_rows,
+                action_rows=act_rows or None,
+                control_rows=ctl_rows or None,
+                table_headers=table_headers,
+                table_rows=table_rows,
+                quote_html=quote_html,
+                heading_level=heading_level,
+                embed_buttons=True,
+                use_table=False,
+                include_hr=False,
+            )
+            ok2, data2 = await _bot_api_post(
+                "editMessageText",
+                {
+                    "chat_id": int(chat_id),
+                    "message_id": int(message_id),
+                    "rich_message": {"html": rich_clean},
+                },
+            )
+            if ok2 or ("not modified" in str(data2.get("description") or "").lower()):
+                return {"ok": True, "mode": "rich_html_clean", "result": data2.get("result")}
 
     # 2. Fallback: editMessageText with HTML + RGB styled InlineKeyboardMarkup
     payload: Dict[str, Any] = {
