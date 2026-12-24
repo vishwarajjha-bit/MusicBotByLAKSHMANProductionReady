@@ -47,13 +47,16 @@ from LakshmanMusic.utils.database import (
     vc_joining_card_off,
     vc_joining_card_on,
 )
-from LakshmanMusic.utils.font import small_caps
+from LakshmanMusic.utils.font import sans_bold, small_caps
 from LakshmanMusic.utils.inline.buttons import styled_button
+from LakshmanMusic.utils.rich_ui import edit_rich_panel, send_rich_panel
 from LakshmanMusic.utils.vc_invite_tracker import format_user_mention
 from LakshmanMusic.utils.vc_joining_card import (
     AUTO_DELETE_JOINING_CARD_SECONDS,
     build_add_me_url,
     build_join_vc_url,
+    build_joining_card_toggle_rich_payload,
+    build_vc_joining_card_rich_payload,
     format_joining_card_toggle_box,
     format_vc_joining_card,
     parse_toggle_arg,
@@ -156,6 +159,16 @@ def prime_user_cache_from_raw_users(users: Any) -> None:
     if len(_USER_CACHE) > 1000:
         oldest_key = min(_USER_CACHE, key=lambda k: _USER_CACHE[k][0])
         _USER_CACHE.pop(oldest_key, None)
+
+
+def _extract_message_id(result: Any) -> Optional[int]:
+    if result is None:
+        return None
+    if isinstance(result, dict):
+        mid = result.get("message_id")
+        return int(mid) if mid else None
+    mid = getattr(result, "id", None)
+    return int(mid) if mid else None
 
 
 def _schedule_joining_card_auto_delete(
@@ -541,24 +554,34 @@ async def _send_joining_card_for_user(
         if is_bot:
             return
 
-        card_text = format_vc_joining_card(mention_html, group_title)
         markup = _build_joining_card_markup(
             target_chat_id,
             username,
             invite_link,
             vc_invite_link=vc_invite_link,
         )
+        rich_payload = build_vc_joining_card_rich_payload(mention_html, group_title)
 
-        sent = await app.send_message(
-            chat_id=target_chat_id,
-            text=card_text,
-            reply_markup=markup,
+        res = await send_rich_panel(
+            target_chat_id,
+            **rich_payload,
+            action_buttons=markup.inline_keyboard if markup else None,
             disable_web_page_preview=True,
+            fallback_client=app,
         )
-        if sent and getattr(sent, "id", None):
+        msg_id = _extract_message_id(res.get("result")) if res.get("ok") else None
+        if not res.get("ok"):
+            sent = await app.send_message(
+                chat_id=target_chat_id,
+                text=format_vc_joining_card(mention_html, group_title),
+                reply_markup=markup,
+                disable_web_page_preview=True,
+            )
+            msg_id = _extract_message_id(sent)
+        if msg_id:
             _schedule_joining_card_auto_delete(
                 target_chat_id,
-                int(sent.id),
+                msg_id,
                 delay=AUTO_DELETE_JOINING_CARD_SECONDS,
             )
     except Exception as exc:
@@ -802,40 +825,48 @@ async def _disable_joining_card_for_chat(chat_id: int) -> None:
     await sync_vc_joining_card_watcher_state()
 
 
+async def _send_joining_card_toggle_panel(
+    message: Message,
+    chat_id: int,
+    enabled: bool,
+    *,
+    updated: bool,
+) -> None:
+    markup = _build_toggle_markup(chat_id, enabled)
+    res = await send_rich_panel(
+        chat_id,
+        **build_joining_card_toggle_rich_payload(enabled, updated=updated),
+        action_buttons=markup.inline_keyboard,
+        disable_web_page_preview=True,
+        reply_to_message_id=getattr(message, "id", None),
+        fallback_client=app,
+    )
+    if not res.get("ok"):
+        await message.reply_text(
+            format_joining_card_toggle_box(enabled, updated=updated),
+            reply_markup=markup,
+            disable_web_page_preview=True,
+        )
+
+
 async def _execute_joining_card_toggle(client, message: Message) -> None:
     chat_id = message.chat.id
     args = list(getattr(message, "command", []) or [])
     if len(args) < 2:
         enabled = await is_vc_joining_card_enabled(chat_id)
-        await message.reply_text(
-            format_joining_card_toggle_box(enabled, updated=False),
-            reply_markup=_build_toggle_markup(chat_id, enabled),
-            disable_web_page_preview=True,
-        )
+        await _send_joining_card_toggle_panel(message, chat_id, enabled, updated=False)
         return
 
     parsed = parse_toggle_arg(args[1])
     if parsed is True:
         await _enable_joining_card_for_chat(chat_id)
-        await message.reply_text(
-            format_joining_card_toggle_box(True, updated=True),
-            reply_markup=_build_toggle_markup(chat_id, True),
-            disable_web_page_preview=True,
-        )
+        await _send_joining_card_toggle_panel(message, chat_id, True, updated=True)
     elif parsed is False:
         await _disable_joining_card_for_chat(chat_id)
-        await message.reply_text(
-            format_joining_card_toggle_box(False, updated=True),
-            reply_markup=_build_toggle_markup(chat_id, False),
-            disable_web_page_preview=True,
-        )
+        await _send_joining_card_toggle_panel(message, chat_id, False, updated=True)
     else:
         enabled = await is_vc_joining_card_enabled(chat_id)
-        await message.reply_text(
-            format_joining_card_toggle_box(enabled, updated=False),
-            reply_markup=_build_toggle_markup(chat_id, enabled),
-            disable_web_page_preview=True,
-        )
+        await _send_joining_card_toggle_panel(message, chat_id, enabled, updated=False)
 
 
 @app.on_message(
@@ -856,12 +887,27 @@ async def vc_joining_card_toggle_command(client, message: Message):
         return
 
     if not await _is_group_admin_or_privileged(message.chat.id, from_user.id):
-        return await message.reply_text(
-            f"<blockquote>🚫 <b>{small_caps('permission required')}</b>\n\n"
-            f"» {small_caps('only group admins can turn')} <b>{small_caps('vc joining cards')}</b> "
-            f"{small_caps('on or off in this group.')}</blockquote>",
-            disable_web_page_preview=True,
+        info_html = (
+            f"{small_caps('only group admins can turn')} <b>{small_caps('vc joining cards')}</b> "
+            f"{small_caps('on or off in this group.')}"
         )
+        res = await send_rich_panel(
+            message.chat.id,
+            title=f"🚫 {sans_bold('PERMISSION REQUIRED')}",
+            table_rows=[(f"💡 {small_caps('info')}", info_html)],
+            heading_level=3,
+            rich_layout="clean",
+            disable_web_page_preview=True,
+            reply_to_message_id=getattr(message, "id", None),
+            fallback_client=app,
+        )
+        if not res.get("ok"):
+            return await message.reply_text(
+                f"🚫 <b>{sans_bold('PERMISSION REQUIRED')}</b>\n\n"
+                f"<b>💡 {small_caps('info')}</b> · {info_html}",
+                disable_web_page_preview=True,
+            )
+        return
 
     await _execute_joining_card_toggle(client, message)
 
@@ -889,10 +935,26 @@ async def cb_vc_joining_card_toggle(client, query: CallbackQuery):
         enabled = False
         await query.answer(small_caps("vc joining card disabled!"))
 
+    markup = _build_toggle_markup(chat_id, enabled)
+    msg_id = getattr(getattr(query, "message", None), "id", None)
+    if msg_id:
+        try:
+            res = await edit_rich_panel(
+                chat_id,
+                int(msg_id),
+                **build_joining_card_toggle_rich_payload(enabled, updated=True),
+                action_buttons=markup.inline_keyboard,
+                disable_web_page_preview=True,
+            )
+            if res.get("ok"):
+                return
+        except Exception:
+            pass
+
     try:
         await query.edit_message_text(
             format_joining_card_toggle_box(enabled, updated=True),
-            reply_markup=_build_toggle_markup(chat_id, enabled),
+            reply_markup=markup,
             disable_web_page_preview=True,
         )
     except MessageNotModified:

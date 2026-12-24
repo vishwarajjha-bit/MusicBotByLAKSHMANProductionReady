@@ -59,46 +59,97 @@ def _join_mentions(mentions: List[str]) -> str:
     return f"{', '.join(clean[:-1])} &amp; {clean[-1]}"
 
 
+def build_vc_invite_rich_payload(inviter_html: str, invited_mentions: List[str]) -> Dict[str, Any]:
+    """Build clean Premium Rich UI payload for a VC invitation (no ugly full-message blockquote)."""
+    from LakshmanMusic.utils.font import sans_bold
+
+    targets = _join_mentions(invited_mentions)
+    return {
+        "title": f"🎙 {sans_bold('VOICE CHAT INVITATION')}",
+        "table_rows": [
+            (f"👤 {small_caps('invited by')}", inviter_html),
+            (f"✨ {small_caps('invited')}", targets),
+            (f"🎧 {small_caps('status')}", f"<i>{small_caps('join now — auto-deletes once you join')}</i>"),
+        ],
+        "heading_level": 3,
+        "rich_layout": "clean",
+    }
+
+
+def build_invite_toggle_rich_payload(enabled: bool, *, updated: bool = False) -> Dict[str, Any]:
+    """Build clean Premium Rich UI payload for `/invite`, `/invite on`, and `/invite off`."""
+    from LakshmanMusic.utils.font import sans_bold
+
+    status_icon = "✅" if enabled else "🔕"
+    status_word = small_caps("enabled") if enabled else small_caps("disabled")
+    if updated:
+        headline = "VC INVITE CARDS ENABLED" if enabled else "VC INVITE CARDS DISABLED"
+        detail = (
+            small_caps("invite cards will appear in rich ui and auto-delete once users join.")
+            if enabled
+            else small_caps("vc invitation cards are now turned off for this group.")
+        )
+        return {
+            "title": f"{status_icon} {sans_bold(headline)}",
+            "table_rows": [
+                (f"📡 {small_caps('status')}", f"<b>{status_word}</b>"),
+                (f"💡 {small_caps('info')}", detail),
+                (f"⚙️ {small_caps('toggle')}", f"<code>/invite on</code> · <code>/invite off</code>"),
+            ],
+            "heading_level": 3,
+            "rich_layout": "clean",
+        }
+
+    return {
+        "title": f"🎙 {sans_bold('VC INVITE NOTIFICATIONS')}",
+        "table_rows": [
+            (f"📡 {small_caps('status')}", f"{status_icon} <b>{status_word}</b>"),
+            (f"✅ {small_caps('enable')}", "<code>/invite on</code>"),
+            (f"🔕 {small_caps('disable')}", "<code>/invite off</code>"),
+        ],
+        "heading_level": 3,
+        "rich_layout": "clean",
+    }
+
+
 def format_vc_invite_box(inviter_html: str, invited_mentions: List[str]) -> str:
-    """Build a stylish Telegram HTML coated quote box (`<blockquote>`) for a VC invitation."""
+    """Clean HTML fallback text for a VC invitation (no ugly full-message blockquote)."""
+    from LakshmanMusic.utils.font import sans_bold
+
     targets = _join_mentions(invited_mentions)
     return (
-        f"<blockquote>🎙 <b>{small_caps('voice chat invitation')}</b>\n\n"
-        f"✨ {inviter_html} {small_caps('invited')} {targets} {small_caps('to join the vc!')}\n\n"
-        f"🎧 <i>{small_caps('join now — this box auto-deletes once you join.')}</i></blockquote>"
+        f"🎙 <b>{sans_bold('VOICE CHAT INVITATION')}</b>\n\n"
+        f"<b>👤 {small_caps('invited by')}</b> · {inviter_html}\n"
+        f"<b>✨ {small_caps('invited')}</b> · {targets}\n"
+        f"<b>🎧 {small_caps('status')}</b> · <i>{small_caps('join now — auto-deletes once you join')}</i>"
     )
 
 
 def format_invite_toggle_box(enabled: bool, *, updated: bool = False) -> str:
-    """Build a stylish coated quote box for `/invite`, `/invite on`, and `/invite off`."""
+    """Clean HTML fallback text for `/invite`, `/invite on`, and `/invite off`."""
+    from LakshmanMusic.utils.font import sans_bold
+
     status_icon = "✅" if enabled else "🔕"
     status_word = small_caps("enabled") if enabled else small_caps("disabled")
     if updated:
-        headline = (
-            small_caps("vc invite cards enabled")
-            if enabled
-            else small_caps("vc invite cards disabled")
-        )
+        headline = "VC INVITE CARDS ENABLED" if enabled else "VC INVITE CARDS DISABLED"
         detail = (
-            small_caps(
-                "now whenever anyone invites someone to vc, a coated invite box will appear and auto-delete once they join."
-            )
+            small_caps("invite cards will appear in rich ui and auto-delete once users join.")
             if enabled
-            else small_caps(
-                "vc invitation boxes are now turned off for this group."
-            )
+            else small_caps("vc invitation cards are now turned off for this group.")
         )
         return (
-            f"<blockquote>{status_icon} <b>{headline}</b>\n\n"
-            f"» {detail}\n"
-            f"» {small_caps('use')} <code>/invite on</code> {small_caps('or')} <code>/invite off</code> {small_caps('anytime.')}</blockquote>"
+            f"{status_icon} <b>{sans_bold(headline)}</b>\n\n"
+            f"<b>📡 {small_caps('status')}</b> · <b>{status_word}</b>\n"
+            f"<b>💡 {small_caps('info')}</b> · {detail}\n"
+            f"<b>⚙️ {small_caps('toggle')}</b> · <code>/invite on</code> · <code>/invite off</code>"
         )
 
     return (
-        f"<blockquote>🎙 <b>{small_caps('vc invite notifications')}</b>\n\n"
-        f"» {small_caps('current status')} : {status_icon} <b>{status_word}</b>\n\n"
-        f"» <code>/invite on</code> — {small_caps('enable vc invite boxes in this group')}\n"
-        f"» <code>/invite off</code> — {small_caps('disable vc invite boxes in this group')}</blockquote>"
+        f"🎙 <b>{sans_bold('VC INVITE NOTIFICATIONS')}</b>\n\n"
+        f"<b>📡 {small_caps('status')}</b> · {status_icon} <b>{status_word}</b>\n"
+        f"<b>✅ {small_caps('enable')}</b> · <code>/invite on</code>\n"
+        f"<b>🔕 {small_caps('disable')}</b> · <code>/invite off</code>"
     )
 
 
@@ -112,6 +163,9 @@ class PendingInviteEntry:
 
     def render_text(self) -> str:
         return format_vc_invite_box(self.inviter_html, list(self.invited_users.values()))
+
+    def render_rich_payload(self) -> Dict[str, Any]:
+        return build_vc_invite_rich_payload(self.inviter_html, list(self.invited_users.values()))
 
 
 class VcInviteTracker:

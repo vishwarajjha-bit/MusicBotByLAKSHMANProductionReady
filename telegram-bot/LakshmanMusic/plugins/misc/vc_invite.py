@@ -37,8 +37,11 @@ from LakshmanMusic.utils.database import (
     vc_invite_off,
     vc_invite_on,
 )
-from LakshmanMusic.utils.font import small_caps
+from LakshmanMusic.utils.font import sans_bold, small_caps
+from LakshmanMusic.utils.rich_ui import edit_rich_panel, send_rich_panel
 from LakshmanMusic.utils.vc_invite_tracker import (
+    build_invite_toggle_rich_payload,
+    build_vc_invite_rich_payload,
     format_invite_toggle_box,
     format_user_mention,
     format_vc_invite_box,
@@ -91,14 +94,32 @@ async def _apply_reconcile_actions(chat_id: int, joined_ids: Iterable[int]) -> N
         await _safe_delete_messages(chat_id, to_delete)
     for entry in to_edit:
         try:
-            await app.edit_message_text(
-                chat_id=entry.chat_id,
-                message_id=entry.message_id,
-                text=entry.render_text(),
+            await edit_rich_panel(
+                entry.chat_id,
+                entry.message_id,
+                **entry.render_rich_payload(),
                 disable_web_page_preview=True,
             )
         except Exception:
-            pass
+            try:
+                await app.edit_message_text(
+                    chat_id=entry.chat_id,
+                    message_id=entry.message_id,
+                    text=entry.render_text(),
+                    disable_web_page_preview=True,
+                )
+            except Exception:
+                pass
+
+
+def _extract_message_id(result) -> Optional[int]:
+    if result is None:
+        return None
+    if isinstance(result, dict):
+        mid = result.get("message_id")
+        return int(mid) if mid else None
+    mid = getattr(result, "id", None) or getattr(result, "message_id", None)
+    return int(mid) if mid else None
 
 
 async def notify_vc_user_joined(chat_id: int, user_id: int) -> None:
@@ -250,38 +271,41 @@ def _stop_invite_watcher_if_idle() -> None:
         task.cancel()
 
 
+async def _reply_toggle_rich(client, message: Message, enabled: bool, *, updated: bool) -> None:
+    res = await send_rich_panel(
+        message.chat.id,
+        **build_invite_toggle_rich_payload(enabled, updated=updated),
+        disable_web_page_preview=True,
+        reply_to_message_id=getattr(message, "id", None),
+        fallback_client=client,
+    )
+    if not res.get("ok"):
+        await message.reply_text(
+            format_invite_toggle_box(enabled, updated=updated),
+            disable_web_page_preview=True,
+        )
+
+
 async def _execute_invite_toggle(client, message: Message) -> None:
     chat_id = message.chat.id
     args = list(getattr(message, "command", []) or [])
     if len(args) < 2:
         enabled = await is_vc_invite_enabled(chat_id)
-        await message.reply_text(
-            format_invite_toggle_box(enabled, updated=False),
-            disable_web_page_preview=True,
-        )
+        await _reply_toggle_rich(client, message, enabled, updated=False)
         return
 
     state = str(args[1]).strip().lower()
     if state in ("on", "enable", "yes", "1"):
         await vc_invite_on(chat_id)
-        await message.reply_text(
-            format_invite_toggle_box(True, updated=True),
-            disable_web_page_preview=True,
-        )
+        await _reply_toggle_rich(client, message, True, updated=True)
     elif state in ("off", "disable", "no", "0"):
         await vc_invite_off(chat_id)
         await clear_vc_invite_boxes(chat_id, delete_messages=True)
         _stop_invite_watcher_if_idle()
-        await message.reply_text(
-            format_invite_toggle_box(False, updated=True),
-            disable_web_page_preview=True,
-        )
+        await _reply_toggle_rich(client, message, False, updated=True)
     else:
         enabled = await is_vc_invite_enabled(chat_id)
-        await message.reply_text(
-            format_invite_toggle_box(enabled, updated=False),
-            disable_web_page_preview=True,
-        )
+        await _reply_toggle_rich(client, message, enabled, updated=False)
 
 
 @app.on_message(
@@ -304,12 +328,29 @@ async def vc_invite_toggle_command(client, message: Message):
 
     has_rights = await check_user_vc_rights(message.chat.id, from_user.id)
     if not has_rights:
-        return await message.reply_text(
-            f"<blockquote>🚫 <b>{small_caps('permission required')}</b>\n\n"
-            f"» {small_caps('only group admins with')} <b>{small_caps('manage video chats')}</b> "
-            f"{small_caps('permission can toggle vc invite boxes.')}</blockquote>",
+        res = await send_rich_panel(
+            message.chat.id,
+            title=f"🚫 {sans_bold('PERMISSION REQUIRED')}",
+            table_rows=[
+                (
+                    f"🔒 {small_caps('access')}",
+                    f"{small_caps('only group admins with')} <b>{small_caps('manage video chats')}</b> {small_caps('can toggle vc invite cards.')}",
+                )
+            ],
+            heading_level=3,
+            rich_layout="clean",
             disable_web_page_preview=True,
+            reply_to_message_id=getattr(message, "id", None),
+            fallback_client=client,
         )
+        if not res.get("ok"):
+            await message.reply_text(
+                f"🚫 <b>{sans_bold('PERMISSION REQUIRED')}</b>\n\n"
+                f"<b>🔒 {small_caps('access')}</b> · {small_caps('only group admins with')} <b>{small_caps('manage video chats')}</b> "
+                f"{small_caps('can toggle vc invite cards.')}",
+                disable_web_page_preview=True,
+            )
+        return
 
     await _execute_invite_toggle(client, message)
 
@@ -354,21 +395,40 @@ async def handle_vc_members_invited(client, message: Message):
 
     inviter = getattr(message, "from_user", None) or getattr(message, "sender_chat", None)
     inviter_html = format_user_mention(inviter)
-    box_text = format_vc_invite_box(inviter_html, list(invited_map.values()))
+    invited_mentions = list(invited_map.values())
+    rich_payload = build_vc_invite_rich_payload(inviter_html, invited_mentions)
 
+    sent_msg_id: Optional[int] = None
     try:
-        sent = await client.send_message(
-            chat_id=chat_id,
-            text=box_text,
+        res = await send_rich_panel(
+            chat_id,
+            **rich_payload,
             disable_web_page_preview=True,
+            fallback_client=client,
         )
+        if res.get("ok"):
+            sent_msg_id = _extract_message_id(res.get("result"))
     except Exception as exc:
-        LOGGER.debug("Failed to send VC invite box in %s: %s", chat_id, exc)
+        LOGGER.debug("Rich VC invite send failed in %s: %s", chat_id, exc)
+
+    if not sent_msg_id:
+        try:
+            sent = await client.send_message(
+                chat_id=chat_id,
+                text=format_vc_invite_box(inviter_html, invited_mentions),
+                disable_web_page_preview=True,
+            )
+            sent_msg_id = _extract_message_id(sent)
+        except Exception as exc:
+            LOGGER.debug("Failed to send VC invite card in %s: %s", chat_id, exc)
+            return
+
+    if not sent_msg_id:
         return
 
     obsolete_deletes, older_edits = vc_invite_tracker.register_invite(
         chat_id=chat_id,
-        message_id=sent.id,
+        message_id=sent_msg_id,
         inviter_html=inviter_html,
         invited_users=invited_map,
     )
@@ -377,13 +437,21 @@ async def handle_vc_members_invited(client, message: Message):
         await _safe_delete_messages(chat_id, obsolete_deletes)
     for old_entry in older_edits:
         try:
-            await client.edit_message_text(
-                chat_id=old_entry.chat_id,
-                message_id=old_entry.message_id,
-                text=old_entry.render_text(),
+            await edit_rich_panel(
+                old_entry.chat_id,
+                old_entry.message_id,
+                **old_entry.render_rich_payload(),
                 disable_web_page_preview=True,
             )
         except Exception:
-            pass
+            try:
+                await client.edit_message_text(
+                    chat_id=old_entry.chat_id,
+                    message_id=old_entry.message_id,
+                    text=old_entry.render_text(),
+                    disable_web_page_preview=True,
+                )
+            except Exception:
+                pass
 
     _start_invite_watcher_if_needed()

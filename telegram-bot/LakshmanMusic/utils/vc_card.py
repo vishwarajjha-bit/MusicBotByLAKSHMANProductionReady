@@ -289,19 +289,111 @@ def format_vc_duration(seconds: int) -> str:
     return f"{mins}m {rem:02d}s"
 
 
+def build_vc_started_rich_payload(
+    group_title: str,
+    starter_mention_html: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build clean Premium Rich UI payload for a VC Started card (no ugly blockquote box)."""
+    from LakshmanMusic.utils.font import sans_bold
+
+    safe_group = html.escape(str(group_title or "Group").strip()[:72] or "Group")
+    starter = (starter_mention_html or "").strip() or f"<b>{small_caps('group admin')}</b>"
+    return {
+        "title": f"🎙 {sans_bold('VOICE CHAT STARTED')}",
+        "table_rows": [
+            (f"👥 {small_caps('group')}", f"<b>{safe_group}</b>"),
+            (f"👤 {small_caps('started by')}", starter),
+            (f"🎶 {small_caps('status')}", f"<i>{small_caps('join now and enjoy non-stop music!')}</i>"),
+        ],
+        "heading_level": 3,
+        "rich_layout": "clean",
+    }
+
+
+def build_vc_ended_rich_payload(
+    group_title: str,
+    duration_sec: int,
+    songs_played: int,
+    ender_mention_html: Optional[str] = None,
+    starter_mention_html: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build clean Premium Rich UI payload for a VC Ended summary card (no ugly blockquote box)."""
+    from LakshmanMusic.utils.font import sans_bold
+
+    safe_group = html.escape(str(group_title or "Group").strip()[:72] or "Group")
+    dur_label = format_vc_duration(duration_sec)
+    songs_n = max(0, int(songs_played or 0))
+    ender = (ender_mention_html or "").strip() or f"<b>{small_caps('group admin')}</b>"
+    rows = [(f"👥 {small_caps('group')}", f"<b>{safe_group}</b>")]
+    if starter_mention_html and str(starter_mention_html).strip():
+        rows.append((f"🎙 {small_caps('started by')}", str(starter_mention_html).strip()))
+    rows.extend(
+        [
+            (f"👤 {small_caps('ended by')}", ender),
+            (f"⏱ {small_caps('duration')}", f"<code>{html.escape(dur_label)}</code>"),
+            (f"🎵 {small_caps('songs played')}", f"<code>{songs_n}</code>"),
+            (f"✨ {small_caps('note')}", f"<i>{small_caps('thanks for listening with us!')}</i>"),
+        ]
+    )
+    return {
+        "title": f"🔇 {sans_bold('VOICE CHAT ENDED')}",
+        "table_rows": rows,
+        "heading_level": 3,
+        "rich_layout": "clean",
+    }
+
+
+def build_vccard_toggle_rich_payload(enabled: bool, *, updated: bool = False) -> Dict[str, Any]:
+    """Build clean Premium Rich UI payload for `/vccard`, `/vccard on`, and `/vccard off`."""
+    from LakshmanMusic.utils.font import sans_bold
+
+    state_emoji = "✅" if enabled else "🔕"
+    state_word = small_caps("enabled") if enabled else small_caps("disabled")
+    if updated:
+        headline = "VC CARDS ENABLED" if enabled else "VC CARDS DISABLED"
+        note = (
+            small_caps("vc start & end summary cards will post in rich ui and auto-delete in 10s.")
+            if enabled
+            else small_caps("vc start & end summary cards are turned off for this group.")
+        )
+        return {
+            "title": f"{state_emoji} {sans_bold(headline)}",
+            "table_rows": [
+                (f"📡 {small_caps('status')}", f"<b>{state_word}</b>"),
+                (f"💡 {small_caps('info')}", note),
+                (f"⚙️ {small_caps('toggle')}", "<code>/vccard on</code> · <code>/vccard off</code>"),
+            ],
+            "heading_level": 3,
+            "rich_layout": "clean",
+        }
+
+    return {
+        "title": f"🎙 {sans_bold('VC START / END CARDS')}",
+        "table_rows": [
+            (f"📡 {small_caps('status')}", f"{state_emoji} <b>{state_word}</b>"),
+            (f"✅ {small_caps('enable')}", "<code>/vccard on</code>"),
+            (f"🔕 {small_caps('disable')}", "<code>/vccard off</code>"),
+        ],
+        "heading_level": 3,
+        "rich_layout": "clean",
+    }
+
+
 def format_vc_started_card(
     group_title: str,
     starter_mention_html: Optional[str] = None,
 ) -> str:
+    """Clean HTML fallback text for a VC Started card (no ugly blockquote box)."""
+    from LakshmanMusic.utils.font import sans_bold
+
     safe_group = html.escape(str(group_title or "Group").strip()[:72] or "Group")
     starter = (starter_mention_html or "").strip() or f"<b>{small_caps('group admin')}</b>"
-    lines = [
-        f"🎙 <b>{small_caps('voice chat started')}</b>",
-        f"👥 <b>{small_caps('group')}:</b> {safe_group}",
-        f"👤 <b>{small_caps('started by')}:</b> {starter}",
-        f"🎶 <i>{small_caps('join now and enjoy non-stop music!')}</i>",
-    ]
-    return "<blockquote>" + "\n".join(lines) + "</blockquote>"
+    return (
+        f"🎙 <b>{sans_bold('VOICE CHAT STARTED')}</b>\n\n"
+        f"<b>👥 {small_caps('group')}</b> · <b>{safe_group}</b>\n"
+        f"<b>👤 {small_caps('started by')}</b> · {starter}\n"
+        f"<b>🎶 {small_caps('status')}</b> · <i>{small_caps('join now and enjoy non-stop music!')}</i>"
+    )
 
 
 def format_vc_ended_card(
@@ -311,39 +403,53 @@ def format_vc_ended_card(
     ender_mention_html: Optional[str] = None,
     starter_mention_html: Optional[str] = None,
 ) -> str:
+    """Clean HTML fallback text for a VC Ended summary card (no ugly blockquote box)."""
+    from LakshmanMusic.utils.font import sans_bold
+
     safe_group = html.escape(str(group_title or "Group").strip()[:72] or "Group")
     dur_label = format_vc_duration(duration_sec)
     songs_n = max(0, int(songs_played or 0))
     ender = (ender_mention_html or "").strip() or f"<b>{small_caps('group admin')}</b>"
     lines = [
-        f"🔇 <b>{small_caps('voice chat ended')}</b>",
-        f"👥 <b>{small_caps('group')}:</b> {safe_group}",
+        f"🔇 <b>{sans_bold('VOICE CHAT ENDED')}</b>\n",
+        f"<b>👥 {small_caps('group')}</b> · <b>{safe_group}</b>",
     ]
     if starter_mention_html and str(starter_mention_html).strip():
-        lines.append(f"🎙 <b>{small_caps('started by')}:</b> {str(starter_mention_html).strip()}")
+        lines.append(f"<b>🎙 {small_caps('started by')}</b> · {str(starter_mention_html).strip()}")
     lines.extend(
         [
-            f"👤 <b>{small_caps('ended by')}:</b> {ender}",
-            f"⏱ <b>{small_caps('duration')}:</b> <code>{html.escape(dur_label)}</code>",
-            f"🎵 <b>{small_caps('songs played')}:</b> <code>{songs_n}</code>",
-            f"✨ <i>{small_caps('thanks for listening with us!')}</i>",
+            f"<b>👤 {small_caps('ended by')}</b> · {ender}",
+            f"<b>⏱ {small_caps('duration')}</b> · <code>{html.escape(dur_label)}</code>",
+            f"<b>🎵 {small_caps('songs played')}</b> · <code>{songs_n}</code>",
+            f"<b>✨ {small_caps('note')}</b> · <i>{small_caps('thanks for listening with us!')}</i>",
         ]
     )
-    return "<blockquote>" + "\n".join(lines) + "</blockquote>"
+    return "\n".join(lines)
 
 
 def format_vccard_toggle_box(enabled: bool, *, updated: bool = False) -> str:
+    """Clean HTML fallback text for `/vccard`, `/vccard on`, and `/vccard off`."""
+    from LakshmanMusic.utils.font import sans_bold
+
     state_emoji = "✅" if enabled else "🔕"
     state_word = small_caps("enabled") if enabled else small_caps("disabled")
-    heading = small_caps("vc start/end cards updated") if updated else small_caps("vc start/end cards")
-    note = (
-        small_caps("vc start & end summary cards will now be posted automatically (auto-deletes in 10s).")
-        if enabled
-        else small_caps("vc start & end summary cards are turned off for this group (default: off).")
-    )
+    if updated:
+        headline = "VC CARDS ENABLED" if enabled else "VC CARDS DISABLED"
+        note = (
+            small_caps("vc start & end summary cards will post in rich ui and auto-delete in 10s.")
+            if enabled
+            else small_caps("vc start & end summary cards are turned off for this group.")
+        )
+        return (
+            f"{state_emoji} <b>{sans_bold(headline)}</b>\n\n"
+            f"<b>📡 {small_caps('status')}</b> · <b>{state_word}</b>\n"
+            f"<b>💡 {small_caps('info')}</b> · {note}\n"
+            f"<b>⚙️ {small_caps('toggle')}</b> · <code>/vccard on</code> · <code>/vccard off</code>"
+        )
+
     return (
-        f"<blockquote>{state_emoji} <b>{heading}</b>\n\n"
-        f"<b>» {small_caps('status')} :</b> <code>{state_word}</code>\n"
-        f"<b>» {small_caps('controls')} :</b> <code>/vccard on</code> | <code>/vccard off</code>\n\n"
-        f"{note}</blockquote>"
+        f"🎙 <b>{sans_bold('VC START / END CARDS')}</b>\n\n"
+        f"<b>📡 {small_caps('status')}</b> · {state_emoji} <b>{state_word}</b>\n"
+        f"<b>✅ {small_caps('enable')}</b> · <code>/vccard on</code>\n"
+        f"<b>🔕 {small_caps('disable')}</b> · <code>/vccard off</code>"
     )

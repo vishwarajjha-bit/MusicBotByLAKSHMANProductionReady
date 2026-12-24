@@ -2,11 +2,11 @@
 Pure, unit-testable Voice Chat Joining Card formatter, deep-link builder, and
 anti-spam participant state tracker.
 
-Matches the sleek coated-quote joining card design:
-    🎙 USER JOINED VOICE CHAT
-    👤 USER: <clickable mention>
-    👥 GROUP: <group title>
-    [ 🎧 Join VC (green) ]  [ ➕ Add Me (blue) ]
+Matches the clean Premium Rich UI joining card design:
+    🎙 VOICE CHAT JOINED
+    👤 USER · <clickable mention>
+    👥 GROUP · <group title>
+    [ 🎧 Join VC (green) ]  [ ➕ Add Me (blue) ] (embedded inside Rich bubble)
 
 Kept free of Pyrogram/Motor imports so every rule is verified cleanly via `unittest`.
 """
@@ -63,51 +63,111 @@ def build_add_me_url(bot_username: Optional[str]) -> str:
     return f"https://t.me/{clean}?startgroup=true"
 
 
+def build_vc_joining_card_rich_payload(
+    user_mention_html: str,
+    group_title: Optional[str],
+) -> Dict[str, Any]:
+    """Build clean Premium Rich UI payload for a VC Joining Card (no ugly blockquote box)."""
+    from LakshmanMusic.utils.font import sans_bold
+
+    clean_mention = str(user_mention_html or "").strip() or f"<b>{small_caps('member')}</b>"
+    safe_group = html.escape(str(group_title or "Group").strip()[:80] or "Group")
+    return {
+        "title": f"🎙 {sans_bold('USER JOINED VOICE CHAT')}",
+        "table_rows": [
+            (f"👤 {small_caps('user')}", clean_mention),
+            (f"👥 {small_caps('group')}", f"<b>{safe_group}</b>"),
+        ],
+        "heading_level": 3,
+        "rich_layout": "clean",
+    }
+
+
+def build_joining_card_toggle_rich_payload(
+    enabled: bool,
+    *,
+    updated: bool = False,
+) -> Dict[str, Any]:
+    """Build clean Premium Rich UI payload for `/joiningcard`, `/joiningcard on`, and `/joiningcard off`."""
+    from LakshmanMusic.utils.font import sans_bold
+
+    status_icon = "✅" if enabled else "🔕"
+    status_word = small_caps("enabled") if enabled else small_caps("disabled")
+    if updated:
+        headline = "VC JOINING CARD ENABLED" if enabled else "VC JOINING CARD DISABLED"
+        detail = (
+            small_caps(
+                "joining cards with embedded join vc & add me buttons will post in rich ui and auto-delete in 10s."
+            )
+            if enabled
+            else small_caps("voice chat joining cards are now turned off for this group.")
+        )
+        return {
+            "title": f"{status_icon} {sans_bold(headline)}",
+            "table_rows": [
+                (f"📡 {small_caps('status')}", f"<b>{status_word}</b>"),
+                (f"💡 {small_caps('info')}", detail),
+                (f"⚙️ {small_caps('toggle')}", "<code>/joiningcard on</code> · <code>/joiningcard off</code>"),
+            ],
+            "heading_level": 3,
+            "rich_layout": "clean",
+        }
+
+    return {
+        "title": f"🎙 {sans_bold('VC JOINING CARD SETTINGS')}",
+        "table_rows": [
+            (f"📡 {small_caps('status')}", f"{status_icon} <b>{status_word}</b>"),
+            (f"✅ {small_caps('enable')}", "<code>/joiningcard on</code>"),
+            (f"🔕 {small_caps('disable')}", "<code>/joiningcard off</code>"),
+        ],
+        "heading_level": 3,
+        "rich_layout": "clean",
+    }
+
+
 def format_vc_joining_card(
     user_mention_html: str,
     group_title: Optional[str],
 ) -> str:
-    """Build the HTML `<blockquote>` Voice Chat Joining Card."""
+    """Clean HTML fallback text for a Voice Chat Joining Card (no ugly blockquote box)."""
+    from LakshmanMusic.utils.font import sans_bold
+
     clean_mention = str(user_mention_html or "").strip() or f"<b>{small_caps('member')}</b>"
     safe_group = html.escape(str(group_title or "Group").strip()[:80] or "Group")
     return (
-        f"<blockquote>🎙 <b>{small_caps('user joined voice chat')}</b>\n"
-        f"👤 <b>{small_caps('user')}:</b> {clean_mention}\n"
-        f"👥 <b>{small_caps('group')}:</b> <b>{safe_group}</b></blockquote>"
+        f"🎙 <b>{sans_bold('USER JOINED VOICE CHAT')}</b>\n\n"
+        f"<b>👤 {small_caps('user')}</b> · {clean_mention}\n"
+        f"<b>👥 {small_caps('group')}</b> · <b>{safe_group}</b>"
     )
 
 
 def format_joining_card_toggle_box(enabled: bool, *, updated: bool = False) -> str:
-    """Build a stylish coated quote box for `/joiningcard`, `/joiningcard on`, and `/joiningcard off`."""
+    """Clean HTML fallback text for `/joiningcard`, `/joiningcard on`, and `/joiningcard off`."""
+    from LakshmanMusic.utils.font import sans_bold
+
     status_icon = "✅" if enabled else "🔕"
     status_word = small_caps("enabled") if enabled else small_caps("disabled")
     if updated:
-        headline = (
-            small_caps("vc joining card enabled")
-            if enabled
-            else small_caps("vc joining card disabled")
-        )
+        headline = "VC JOINING CARD ENABLED" if enabled else "VC JOINING CARD DISABLED"
         detail = (
             small_caps(
-                "now whenever a member joins this group's voice chat, a joining card with join vc & add me buttons will be posted and auto-deleted after 10s."
+                "joining cards with embedded join vc & add me buttons will post in rich ui and auto-delete in 10s."
             )
             if enabled
-            else small_caps(
-                "voice chat joining cards are now turned off for this group."
-            )
+            else small_caps("voice chat joining cards are now turned off for this group.")
         )
         return (
-            f"<blockquote>{status_icon} <b>{headline}</b>\n\n"
-            f"» {detail}\n"
-            f"» {small_caps('use')} <code>/joiningcard on</code> {small_caps('or')} <code>/joiningcard off</code> {small_caps('anytime.')}</blockquote>"
+            f"{status_icon} <b>{sans_bold(headline)}</b>\n\n"
+            f"<b>📡 {small_caps('status')}</b> · <b>{status_word}</b>\n"
+            f"<b>💡 {small_caps('info')}</b> · {detail}\n"
+            f"<b>⚙️ {small_caps('toggle')}</b> · <code>/joiningcard on</code> · <code>/joiningcard off</code>"
         )
 
     return (
-        f"<blockquote>🎙 <b>{small_caps('vc joining card settings')}</b>\n\n"
-        f"» {small_caps('current status')} : {status_icon} <b>{status_word}</b> "
-        f"<i>({small_caps('default: off')})</i>\n\n"
-        f"» <code>/joiningcard on</code> — {small_caps('enable vc joining cards in this group')}\n"
-        f"» <code>/joiningcard off</code> — {small_caps('disable vc joining cards in this group')}</blockquote>"
+        f"🎙 <b>{sans_bold('VC JOINING CARD SETTINGS')}</b>\n\n"
+        f"<b>📡 {small_caps('status')}</b> · {status_icon} <b>{status_word}</b>\n"
+        f"<b>✅ {small_caps('enable')}</b> · <code>/joiningcard on</code>\n"
+        f"<b>🔕 {small_caps('disable')}</b> · <code>/joiningcard off</code>"
     )
 
 
