@@ -149,6 +149,37 @@ def get_music_api_key() -> str:
     return get_api_key()
 
 
+def _get_api_key_pool_size() -> int:
+    try:
+        from LakshmanMusic.utils.runtime_api_config import get_active_api_key_pool
+
+        return len(get_active_api_key_pool())
+    except Exception:
+        return 1 if get_api_key() else 0
+
+
+def _handle_rate_limit_response(api_key: str, resp: Any) -> bool:
+    """If `resp` is HTTP 429, put `api_key` on temporary cooldown and return True."""
+    if not resp or getattr(resp, "status_code", None) != 429:
+        return False
+    if not api_key:
+        return True
+    cooldown = 60.0
+    try:
+        retry_after = (getattr(resp, "headers", None) or {}).get("retry-after")
+        if retry_after is not None:
+            cooldown = float(retry_after)
+    except (TypeError, ValueError):
+        cooldown = 60.0
+    try:
+        from LakshmanMusic.utils.runtime_api_config import mark_api_key_rate_limited
+
+        mark_api_key_rate_limited(api_key, cooldown_sec=cooldown)
+    except Exception:
+        pass
+    return True
+
+
 def get_music_mirrors() -> List[str]:
     """Return `[API_URL]` if configured, or `[]` when unset."""
     url = get_api_url()
@@ -731,22 +762,28 @@ async def race_api_json(
     api_url = get_api_url()
     if not api_url:
         return None
-    api_key = get_api_key()
-    req_params = dict(params or {})
-    if api_key and "api_key" not in req_params:
-        req_params["api_key"] = api_key
-
     ep = endpoint if endpoint.startswith("/") else f"/{endpoint}"
     url = f"{api_url}{ep}"
     client = _get_shared_http_client()
-    try:
-        resp = await client.get(url, params=req_params, timeout=timeout_sec)
-        if resp.status_code != 200:
+    explicit_key = "api_key" in (params or {})
+    max_attempts = 2 if (not explicit_key and _get_api_key_pool_size() > 1) else 1
+
+    for _attempt in range(max_attempts):
+        api_key = "" if explicit_key else get_api_key()
+        req_params = dict(params or {})
+        if api_key and not explicit_key:
+            req_params["api_key"] = api_key
+        try:
+            resp = await client.get(url, params=req_params, timeout=timeout_sec)
+            if _handle_rate_limit_response(api_key, resp):
+                continue
+            if resp.status_code != 200:
+                return None
+            data = resp.json()
+            return data if isinstance(data, dict) else None
+        except Exception:
             return None
-        data = resp.json()
-        return data if isinstance(data, dict) else None
-    except Exception:
-        return None
+    return None
 
 
 def _build_api_candidates(
@@ -940,6 +977,8 @@ async def _stream_to_file(
         stream_kwargs["params"] = params
 
     async with client.stream("GET", url, **stream_kwargs) as resp:
+        if _handle_rate_limit_response(api_key, resp):
+            return False
         if resp.status_code not in (200, 206):
             return False
         headers = resp.headers or {}
@@ -1272,40 +1311,61 @@ async def resolve_direct_stream_url(
     )
     req_timeout = httpx.Timeout(timeout_sec, connect=2.5, read=timeout_sec)
 
-    for ep, params in candidates[:2]:
-        try:
-            stream_kwargs: Dict[str, Any] = {"timeout": req_timeout}
-            if params:
-                stream_kwargs["params"] = params
-            async with client.stream("GET", ep, **stream_kwargs) as resp:
-                if resp.status_code not in (200, 206):
-                    continue
-                headers = resp.headers or {}
-                ctype = str(headers.get("content-type") or "").lower()
-                cdisp = str(headers.get("content-disposition") or "")
-                resp_url = str(getattr(resp, "url", "") or ep)
-                if "application/json" in ctype or "text/plain" in ctype:
-                    raw = await resp.aread()
-                    payload = json.loads(raw.decode("utf-8", "ignore"))
-                    ok_meta, _ = _response_matches_expected(
-                        resp_url=resp_url,
-                        content_disposition=cdisp,
-                        json_payload=payload if isinstance(payload, dict) else None,
-                        expected_vidid=expected_vidid,
-                        expected_duration_sec=expected_duration_sec,
-                        expected_title=expected_title,
-                    )
-                    if not ok_meta:
-                        continue
-                    resolved = _extract_media_url(payload, base_url=resp_url, dl_type=dl_type)
-                    if resolved:
-                        return _attach_api_key_if_same_origin(resolved, resp_url, api_key)
-                elif "text/html" not in ctype:
-                    if dl_type == "video" and _is_audio_only_response(ctype, cdisp, resp_url):
-                        continue
-                    return resp_url
-        except Exception:
-            continue
+    for idx in range(min(2, len(candidates))):
+        cand_key = api_key
+        for attempt in range(2 if _get_api_key_pool_size() > 1 else 1):
+            if attempt > 0:
+                next_key = get_api_key()
+                if not next_key or next_key == cand_key:
+                    break
+                cand_key = next_key
+            cand_list = (
+                candidates
+                if cand_key == api_key
+                else _build_api_candidates(api_url, query_or_id or link, dl_type, cand_key, yt_url=link)
+            )
+            if idx >= len(cand_list):
+                break
+            ep, params = cand_list[idx]
+            hit_429 = False
+            try:
+                stream_kwargs: Dict[str, Any] = {"timeout": req_timeout}
+                if params:
+                    stream_kwargs["params"] = params
+                async with client.stream("GET", ep, **stream_kwargs) as resp:
+                    if _handle_rate_limit_response(cand_key, resp):
+                        hit_429 = True
+                    elif resp.status_code not in (200, 206):
+                        break
+                    else:
+                        headers = resp.headers or {}
+                        ctype = str(headers.get("content-type") or "").lower()
+                        cdisp = str(headers.get("content-disposition") or "")
+                        resp_url = str(getattr(resp, "url", "") or ep)
+                        if "application/json" in ctype or "text/plain" in ctype:
+                            raw = await resp.aread()
+                            payload = json.loads(raw.decode("utf-8", "ignore"))
+                            ok_meta, _ = _response_matches_expected(
+                                resp_url=resp_url,
+                                content_disposition=cdisp,
+                                json_payload=payload if isinstance(payload, dict) else None,
+                                expected_vidid=expected_vidid,
+                                expected_duration_sec=expected_duration_sec,
+                                expected_title=expected_title,
+                            )
+                            if not ok_meta:
+                                break
+                            resolved = _extract_media_url(payload, base_url=resp_url, dl_type=dl_type)
+                            if resolved:
+                                return _attach_api_key_if_same_origin(resolved, resp_url, cand_key)
+                        elif "text/html" not in ctype:
+                            if dl_type == "video" and _is_audio_only_response(ctype, cdisp, resp_url):
+                                break
+                            return resp_url
+            except Exception:
+                break
+            if not hit_429:
+                break
     return None
 
 

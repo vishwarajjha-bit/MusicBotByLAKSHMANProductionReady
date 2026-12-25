@@ -188,14 +188,19 @@ async def _build_api_manager_view():
     title = f"🔑 {sans_bold('Music API Manager')}"
     body = f"<i>{sans_bold_italic('Live Switcher')} — {small_caps('Zero restart extraction & autoplay API')}</i>"
     table_headers = [small_caps("Setting"), small_caps("Value")]
+    key_val = f"<code>{html.escape(str(api['active_key_masked']))}</code>"
+    if int(api.get("active_key_count", 0)) > 1:
+        cd_n = int(api.get("active_cooldown_count", 0))
+        extra = f" · {cd_n} cooldown" if cd_n > 0 else " · round-robin"
+        key_val = f"{key_val} <i>({extra.lstrip(' · ')})</i>"
     table_rows = [
         (f"📦 {small_caps('Source')}", f"<b>{html.escape(source_txt)}</b>"),
         (f"🌐 {small_caps('Active URL')}", f"<code>{html.escape(str(api['active_url']))}</code>"),
-        (f"🛡 {small_caps('Active Key')}", f"<code>{html.escape(str(api['active_key_masked']))}</code>"),
+        (f"🛡 {small_caps('Active Key')}", key_val),
         (f"♻ {small_caps('.env URL')}", f"<code>{html.escape(str(api['env_url']))}</code>"),
         (f"🔐 {small_caps('.env Key')}", f"<code>{html.escape(str(api['env_key_masked']))}</code>"),
     ]
-    quote_html = "Keys sent in DM are automatically deleted right after saving."
+    quote_html = "Tip: Send multiple keys separated by commas (key1,key2,key3) to rotate per request. Messages are auto-deleted after saving."
     action_buttons = [
         [
             rich_button(f"✨ {small_caps('Set New API')}", callback_data="adm_api_set", style="success"),
@@ -675,6 +680,8 @@ async def admin_panel_text_input(client, message: Message):
             body_html=(
                 f"URL saved: <code>{html.escape(norm_url)}</code>\n\n"
                 "Now send the <b>API Key</b> (or send <code>none</code> if no key is required).\n"
+                "For rotation across multiple keys, separate them with commas:\n"
+                "<code>key1,key2,key3</code>\n\n"
                 "<i>Your message will be auto-deleted right after saving for safety.</i>"
             ),
             buttons=[[rich_button("❌ Cancel", callback_data="adm_api", style="danger")]],
@@ -704,11 +711,13 @@ async def admin_panel_text_input(client, message: Message):
             return
         probe_ok, probe_msg = await probe_api_health(saved_url, "" if text.lower() in ("none", "off", "empty", "-") else text)
         _t, b, t_hdr, t_rows, quote_h, act_btns, ctl_btns = await _build_api_manager_view()
+        key_count = int(res.get("active_key_count", 0))
+        pool_note = f"🔁 <b>{key_count} keys</b> rotating round-robin\n" if key_count > 1 else ""
         probe_note = f"✅ Health check: <code>{html.escape(probe_msg)}</code>" if probe_ok else f"⚠️ Health check: <code>{html.escape(probe_msg)}</code> (saved anyway)"
         await send_rich_panel(
             message.chat.id,
             title=f"✅ {sans_bold('New API Activated Live!')}",
-            body_html=f"{probe_note}\n{b}",
+            body_html=f"{pool_note}{probe_note}\n{b}",
             table_headers=t_hdr,
             table_rows=t_rows,
             quote_html=quote_h,

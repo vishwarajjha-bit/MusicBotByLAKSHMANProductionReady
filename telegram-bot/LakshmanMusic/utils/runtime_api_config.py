@@ -11,8 +11,9 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 LOGGER = logging.getLogger(__name__)
@@ -20,6 +21,101 @@ LOGGER = logging.getLogger(__name__)
 _DOC_ID = "music_api_override"
 _OVERRIDE: Optional[Dict[str, Any]] = None
 _LOADED = False
+
+_CLEAR_KEY_WORDS = {"none", "off", "empty", "-"}
+_KEY_POOL_LOCK = threading.Lock()
+_KEY_RR_INDEX = 0
+# key -> monotonic timestamp until which the key is temporarily skipped after HTTP 429
+_KEY_COOLDOWNS: Dict[str, float] = {}
+DEFAULT_RATE_LIMIT_COOLDOWN_SEC = 60.0
+
+
+def parse_api_keys(raw_keys: Any) -> List[str]:
+    """Parse one or more comma-separated API keys into an ordered, deduplicated list."""
+    raw = str(raw_keys or "").strip()
+    if not raw or raw.lower() in _CLEAR_KEY_WORDS:
+        return []
+    seen = set()
+    out: List[str] = []
+    for part in raw.split(","):
+        key = part.strip()
+        if not key or key.lower() in _CLEAR_KEY_WORDS:
+            continue
+        if key not in seen:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
+def _get_active_raw_key_and_source() -> Tuple[str, str, str]:
+    """Return `(api_url, raw_api_key_csv, source)` without rotating."""
+    if _OVERRIDE and _OVERRIDE.get("api_url"):
+        ov_url = str(_OVERRIDE.get("api_url") or "").strip().rstrip("/")
+        ov_key = str(_OVERRIDE.get("api_key") or "").strip()
+        if ov_url:
+            return ov_url, ov_key, "custom"
+    env_url, env_key = get_env_api_defaults()
+    if env_url:
+        return env_url, env_key, "env"
+    return "", "", "none"
+
+
+def clear_api_key_cooldowns() -> None:
+    """Reset round-robin cursor and temporary rate-limit cooldowns."""
+    global _KEY_RR_INDEX
+    with _KEY_POOL_LOCK:
+        _KEY_RR_INDEX = 0
+        _KEY_COOLDOWNS.clear()
+
+
+def mark_api_key_rate_limited(
+    key: Any,
+    cooldown_sec: float = DEFAULT_RATE_LIMIT_COOLDOWN_SEC,
+) -> None:
+    """Temporarily skip a rate-limited API key so subsequent requests rotate to another key."""
+    clean = str(key or "").strip()
+    if not clean:
+        return
+    try:
+        cd = max(5.0, min(600.0, float(cooldown_sec)))
+    except (TypeError, ValueError):
+        cd = DEFAULT_RATE_LIMIT_COOLDOWN_SEC
+    now = time.monotonic()
+    with _KEY_POOL_LOCK:
+        # Prune expired entries first
+        for k in [k for k, exp in _KEY_COOLDOWNS.items() if exp <= now]:
+            _KEY_COOLDOWNS.pop(k, None)
+        _KEY_COOLDOWNS[clean] = now + cd
+
+
+def _select_rotating_api_key(raw_key: str) -> str:
+    """Return the next healthy API key using round-robin rotation across comma-separated keys."""
+    global _KEY_RR_INDEX
+    keys = parse_api_keys(raw_key)
+    if not keys:
+        return ""
+    if len(keys) == 1:
+        return keys[0]
+
+    now = time.monotonic()
+    with _KEY_POOL_LOCK:
+        for k in [k for k, exp in _KEY_COOLDOWNS.items() if exp <= now]:
+            _KEY_COOLDOWNS.pop(k, None)
+        available = [k for k in keys if _KEY_COOLDOWNS.get(k, 0.0) <= now]
+        if available:
+            chosen = available[_KEY_RR_INDEX % len(available)]
+            _KEY_RR_INDEX = (_KEY_RR_INDEX + 1) % 1_000_000
+            return chosen
+        # All keys are currently cooling down -> pick the one expiring soonest
+        return min(keys, key=lambda k: _KEY_COOLDOWNS.get(k, 0.0))
+
+
+def _count_cooling_keys(keys: List[str]) -> int:
+    if not keys:
+        return 0
+    now = time.monotonic()
+    with _KEY_POOL_LOCK:
+        return sum(1 for k in keys if _KEY_COOLDOWNS.get(k, 0.0) > now)
 
 
 def get_env_api_defaults() -> Tuple[str, str]:
@@ -60,11 +156,7 @@ def normalize_api_url(raw_url: Any) -> Optional[str]:
     return cleaned
 
 
-def mask_api_key(key: Any) -> str:
-    """Safely mask an API key for display in Telegram DM panels."""
-    clean = str(key or "").strip()
-    if not clean:
-        return "Not set"
+def _mask_single_key(clean: str) -> str:
     if len(clean) <= 4:
         return "•" * len(clean)
     if len(clean) <= 8:
@@ -72,21 +164,32 @@ def mask_api_key(key: Any) -> str:
     return f"{clean[:2]}••••••{clean[-4:]}"
 
 
+def mask_api_key(key: Any) -> str:
+    """Safely mask a single API key or comma-separated key pool for Telegram DM panels."""
+    keys = parse_api_keys(key)
+    if not keys:
+        return "Not set"
+    if len(keys) == 1:
+        return _mask_single_key(keys[0])
+    return f"{len(keys)} keys ({_mask_single_key(keys[0])} …)"
+
+
+def get_active_api_key_pool() -> List[str]:
+    """Return all configured API keys for the active API URL."""
+    _url, raw_key, _src = _get_active_raw_key_and_source()
+    return parse_api_keys(raw_key)
+
+
 def get_active_api_config() -> Tuple[str, str, str]:
-    """Return `(api_url, api_key, source)` where `source` is `'custom'`, `'env'`, or `'none'`."""
-    if _OVERRIDE and _OVERRIDE.get("api_url"):
-        ov_url = str(_OVERRIDE.get("api_url") or "").strip().rstrip("/")
-        ov_key = str(_OVERRIDE.get("api_key") or "").strip()
-        if ov_url:
-            return ov_url, ov_key, "custom"
-    env_url, env_key = get_env_api_defaults()
-    if env_url:
-        return env_url, env_key, "env"
-    return "", "", "none"
+    """Return `(api_url, rotated_api_key, source)` where `source` is `'custom'`, `'env'`, or `'none'`."""
+    url, raw_key, src = _get_active_raw_key_and_source()
+    if not url:
+        return "", "", "none"
+    return url, _select_rotating_api_key(raw_key), src
 
 
 def get_active_api_url() -> str:
-    url, _key, _src = get_active_api_config()
+    url, _raw_key, _src = _get_active_raw_key_and_source()
     return url
 
 
@@ -98,14 +201,19 @@ def get_active_api_key() -> str:
 def get_api_status_snapshot() -> Dict[str, Any]:
     """Return a safe, masked snapshot for the `/admin` DM panel."""
     env_url, env_key = get_env_api_defaults()
-    active_url, active_key, source = get_active_api_config()
+    active_url, active_raw_key, source = _get_active_raw_key_and_source()
+    active_keys = parse_api_keys(active_raw_key)
+    env_keys = parse_api_keys(env_key)
     return {
         "source": source,
         "is_override": source == "custom",
         "active_url": active_url or "Not set",
-        "active_key_masked": mask_api_key(active_key),
+        "active_key_masked": mask_api_key(active_raw_key),
+        "active_key_count": len(active_keys),
+        "active_cooldown_count": _count_cooling_keys(active_keys),
         "env_url": env_url or "Not set",
         "env_key_masked": mask_api_key(env_key),
+        "env_key_count": len(env_keys),
         "updated_by": _OVERRIDE.get("updated_by") if _OVERRIDE else None,
         "updated_at": _OVERRIDE.get("updated_at") if _OVERRIDE else None,
     }
@@ -124,9 +232,10 @@ async def load_runtime_api_config() -> None:
         col = _get_settings_col()
         doc = await col.find_one({"_id": _DOC_ID})
         if isinstance(doc, dict) and normalize_api_url(doc.get("api_url")):
+            norm_keys = ",".join(parse_api_keys(doc.get("api_key")))
             _OVERRIDE = {
                 "api_url": normalize_api_url(doc.get("api_url")),
-                "api_key": str(doc.get("api_key") or "").strip(),
+                "api_key": norm_keys,
                 "updated_by": doc.get("updated_by"),
                 "updated_at": doc.get("updated_at"),
             }
@@ -144,16 +253,23 @@ async def set_custom_api_config(
     *,
     updated_by: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Validate, persist, and activate a new custom Music API URL + Key live (zero restart)."""
+    """Validate, persist, and activate a new custom Music API URL + key(s) live (zero restart)."""
     global _OVERRIDE
     norm_url = normalize_api_url(raw_url)
     if not norm_url:
         return {"ok": False, "error": "Invalid API URL. Must start with http:// or https://"}
-    clean_key = str(raw_key or "").strip()
-    if clean_key.lower() in ("none", "off", "empty", "-"):
+
+    raw_text = str(raw_key or "").strip()
+    if not raw_text or raw_text.lower() in _CLEAR_KEY_WORDS:
         clean_key = ""
-    if clean_key and re.search(r"\s", clean_key):
-        return {"ok": False, "error": "API Key cannot contain spaces or line breaks."}
+    else:
+        keys = parse_api_keys(raw_text)
+        if not keys:
+            return {"ok": False, "error": "No valid API key found. Send key1,key2 or none."}
+        for k in keys:
+            if re.search(r"\s", k):
+                return {"ok": False, "error": "API Keys cannot contain spaces or line breaks."}
+        clean_key = ",".join(keys)
 
     now_ts = int(time.time())
     doc = {
@@ -169,6 +285,7 @@ async def set_custom_api_config(
         "updated_by": doc["updated_by"],
         "updated_at": now_ts,
     }
+    clear_api_key_cooldowns()
     try:
         col = _get_settings_col()
         await col.update_one({"_id": _DOC_ID}, {"$set": doc}, upsert=True)
@@ -182,6 +299,7 @@ async def reset_api_config_to_env() -> Dict[str, Any]:
     """Delete custom override and immediately switch back to `.env` default API settings."""
     global _OVERRIDE
     _OVERRIDE = None
+    clear_api_key_cooldowns()
     try:
         col = _get_settings_col()
         await col.delete_one({"_id": _DOC_ID})
@@ -195,10 +313,12 @@ async def probe_api_health(url: str, key: str = "", timeout: float = 6.0) -> Tup
     norm_url = normalize_api_url(url)
     if not norm_url:
         return False, "Invalid URL"
+    keys = parse_api_keys(key)
+    probe_key = keys[0] if keys else ""
     try:
         import httpx
 
-        params = {"api_key": key} if key else None
+        params = {"api_key": probe_key} if probe_key else None
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
             resp = await client.get(norm_url, params=params)
             if 200 <= resp.status_code < 500:
