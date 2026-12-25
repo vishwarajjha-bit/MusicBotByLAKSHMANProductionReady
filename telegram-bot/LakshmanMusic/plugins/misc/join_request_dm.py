@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from pyrogram import enums, errors, filters
-from pyrogram.types import ChatJoinRequest
+from pyrogram.types import ChatJoinRequest, ChatMemberUpdated
 
 from LakshmanMusic import app
 from LakshmanMusic.core.mongo import mongodb
@@ -58,6 +58,7 @@ COOLDOWN_PRESETS: Tuple[Tuple[str, int], ...] = (
 _VALID_STYLES = ("primary", "success", "danger")
 _SEND_PACING_SECONDS = 0.85
 _MAX_ATTEMPTS = 3
+_STALE_PROCESSING_SECONDS = 90.0
 _GROUP_CACHE_TTL = 600.0  # 10 minutes
 _MAX_CAPTION_LEN = 1024
 
@@ -250,6 +251,7 @@ def _default_config() -> Dict[str, Any]:
     return {
         "_id": _CONFIG_DOC_ID,
         "enabled": True,
+        "join_enabled": False,
         "cooldown_seconds": DEFAULT_COOLDOWN_SECONDS,
         "custom_buttons": [],
     }
@@ -282,6 +284,7 @@ async def get_auto_dm_config(force_reload: bool = False) -> Dict[str, Any]:
         cfg = {
             "_id": _CONFIG_DOC_ID,
             "enabled": bool(doc.get("enabled", True)),
+            "join_enabled": bool(doc.get("join_enabled", False)),
             "cooldown_seconds": max(0, int(doc.get("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS))),
             "custom_buttons": clean_btns,
         }
@@ -294,6 +297,7 @@ async def _save_auto_dm_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     payload = {
         "_id": _CONFIG_DOC_ID,
         "enabled": bool(cfg.get("enabled", True)),
+        "join_enabled": bool(cfg.get("join_enabled", False)),
         "cooldown_seconds": max(0, int(cfg.get("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS))),
         "custom_buttons": list(cfg.get("custom_buttons") or []),
     }
@@ -308,6 +312,12 @@ async def _save_auto_dm_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
 async def set_auto_dm_enabled(enabled: bool) -> Dict[str, Any]:
     cfg = await get_auto_dm_config()
     cfg["enabled"] = bool(enabled)
+    return await _save_auto_dm_config(cfg)
+
+
+async def set_auto_dm_join_enabled(enabled: bool) -> Dict[str, Any]:
+    cfg = await get_auto_dm_config()
+    cfg["join_enabled"] = bool(enabled)
     return await _save_auto_dm_config(cfg)
 
 
@@ -356,6 +366,7 @@ async def get_auto_dm_stats() -> Dict[str, Any]:
         blocked = 0
     return {
         "enabled": bool(cfg.get("enabled", True)),
+        "join_enabled": bool(cfg.get("join_enabled", False)),
         "cooldown_seconds": int(cfg.get("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS)),
         "cooldown_label": format_cooldown_label(int(cfg.get("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS))),
         "custom_buttons": list(cfg.get("custom_buttons") or []),
@@ -542,6 +553,22 @@ def ensure_welcome_worker_started() -> None:
         LOGGER.info("Join-Request Auto-DM sequential worker started.")
 
 
+async def _recover_stale_jobs(now: Optional[float] = None) -> None:
+    """Re-queue any Auto-DM job stuck in 'processing' after a crash or restart."""
+    ts = float(now if now is not None else time.time())
+    cutoff = ts - _STALE_PROCESSING_SECONDS
+    try:
+        res = await queue_col.update_many(
+            {"status": "processing", "started_at": {"$lte": cutoff}},
+            {"$set": {"status": "pending", "next_attempt_at": ts}},
+        )
+        modified = int(getattr(res, "modified_count", 0) or 0)
+        if modified > 0:
+            LOGGER.info("Auto-DM recovered %s stale processing job(s).", modified)
+    except Exception as exc:
+        LOGGER.debug("Auto-DM stale recovery skipped: %s", exc)
+
+
 async def _send_welcome_dm_job(client, job: Dict[str, Any]) -> Tuple[str, float]:
     """
     Execute one queued Auto-DM job.
@@ -552,10 +579,15 @@ async def _send_welcome_dm_job(client, job: Dict[str, Any]) -> Tuple[str, float]
       - `("retry", backoff_seconds)`
     """
     user_id = int(job["user_id"])
-    target_chat_id = int(job.get("target_chat_id") or user_id)
+    primary_target_id = int(job.get("target_chat_id") or user_id)
     chat_id = int(job["chat_id"])
+    source = str(job.get("source") or "join_request")
     cfg = await get_auto_dm_config()
-    if not cfg.get("enabled", True):
+    if source == "normal_join":
+        if not cfg.get("join_enabled", False):
+            LOGGER.info("Auto-DM skipped (normal join DM disabled) user=%s chat=%s", user_id, chat_id)
+            return "drop", 0.0
+    elif not cfg.get("enabled", True):
         LOGGER.info("Auto-DM skipped (feature disabled) user=%s chat=%s", user_id, chat_id)
         return "drop", 0.0
 
@@ -579,7 +611,7 @@ async def _send_welcome_dm_job(client, job: Dict[str, Any]) -> Tuple[str, float]
                     user_pfp,
                     group_pfp,
                 ),
-                timeout=15.0,
+                timeout=20.0,
             )
             if buf is not None:
                 card_bytes = buf.getvalue()
@@ -591,105 +623,120 @@ async def _send_welcome_dm_job(client, job: Dict[str, Any]) -> Tuple[str, float]
     bot_username = await _get_bot_username(client)
     button_rows = build_welcome_buttons(bot_username, cfg.get("custom_buttons"))
 
+    # Try user_chat_id first, and if Telegram rejects it as chat not found / peer_id_invalid, retry direct user_id
+    target_candidates: List[int] = [primary_target_id]
+    if user_id and user_id != primary_target_id:
+        target_candidates.append(user_id)
+
+    _permanent_markers = (
+        "bot was blocked",
+        "user is deactivated",
+        "user_is_blocked",
+        "peer_id_invalid",
+        "chat not found",
+        "bot can't initiate conversation",
+        "forbidden",
+        "input_user_deactivated",
+    )
+    _stale_target_markers = ("chat not found", "peer_id_invalid")
+
     try:
-        # 1. Primary send: photo card + exact blockquote HTML + vertical styled buttons
-        res = await send_rich_panel(
-            target_chat_id,
-            title=None,
-            body_html=caption_html,
-            buttons=button_rows,
-            photo_bytes=card_bytes,
-            photo_name="welcome_card.png",
-            typing_effect=False,
-            disable_web_page_preview=True,
-            fallback_client=client,
-        )
-        if res.get("ok"):
-            msg_res = res.get("result")
-            msg_id = msg_res.get("message_id") if isinstance(msg_res, dict) else getattr(msg_res, "id", None)
-            LOGGER.info(
-                "Auto-DM SENT user=%s target=%s group=%s mode=%s msg_id=%s",
-                user_id,
-                target_chat_id,
-                chat_id,
-                res.get("mode"),
-                msg_id,
-            )
-            return "sent", 0.0
-
-        err_raw = str(res.get("error") or "")
-        err_text = err_raw.lower()
-        LOGGER.warning(
-            "Auto-DM send failed user=%s target=%s group=%s error=%s",
-            user_id,
-            target_chat_id,
-            chat_id,
-            err_raw,
-        )
-        # Check for FloodWait via Bot API description: "retry after N"
-        m_flood = re.search(r"retry after\s+(\d+)", err_text)
-        if m_flood:
-            n = int(m_flood.group(1))
-            return "flood", max(1.5, min(120.0, float(n + 1)))
-
-        if any(
-            marker in err_text
-            for marker in (
-                "bot was blocked",
-                "user is deactivated",
-                "user_is_blocked",
-                "peer_id_invalid",
-                "chat not found",
-                "bot can't initiate conversation",
-                "forbidden",
-                "input_user_deactivated",
-            )
-        ):
-            return "drop", 0.0
-
-        # 2. If photo send failed, try text DM fallback with exact same caption & buttons
-        if card_bytes:
-            res_text = await send_rich_panel(
+        last_err_text = ""
+        for idx, target_chat_id in enumerate(target_candidates):
+            has_next_target = idx + 1 < len(target_candidates)
+            # 1. Primary send: photo card + exact blockquote HTML + vertical styled buttons
+            res = await send_rich_panel(
                 target_chat_id,
                 title=None,
                 body_html=caption_html,
                 buttons=button_rows,
-                photo_bytes=None,
+                photo_bytes=card_bytes,
+                photo_name="welcome_card.png",
                 typing_effect=False,
                 disable_web_page_preview=True,
                 fallback_client=client,
             )
-            if res_text.get("ok"):
-                msg_res = res_text.get("result")
+            if res.get("ok"):
+                msg_res = res.get("result")
                 msg_id = msg_res.get("message_id") if isinstance(msg_res, dict) else getattr(msg_res, "id", None)
                 LOGGER.info(
-                    "Auto-DM TEXT FALLBACK SENT user=%s target=%s group=%s mode=%s msg_id=%s",
+                    "Auto-DM SENT source=%s user=%s target=%s group=%s mode=%s msg_id=%s",
+                    source,
                     user_id,
                     target_chat_id,
                     chat_id,
-                    res_text.get("mode"),
+                    res.get("mode"),
                     msg_id,
                 )
                 return "sent", 0.0
-            err_text = str(res_text.get("error") or "").lower()
-            LOGGER.warning("Auto-DM text fallback failed user=%s group=%s error=%s", user_id, chat_id, err_text)
+
+            err_raw = str(res.get("error") or "")
+            err_text = err_raw.lower()
+            last_err_text = err_text
+            LOGGER.warning(
+                "Auto-DM send failed source=%s user=%s target=%s group=%s error=%s",
+                source,
+                user_id,
+                target_chat_id,
+                chat_id,
+                err_raw,
+            )
             m_flood = re.search(r"retry after\s+(\d+)", err_text)
             if m_flood:
                 n = int(m_flood.group(1))
                 return "flood", max(1.5, min(120.0, float(n + 1)))
-            if any(
-                marker in err_text
-                for marker in (
-                    "bot was blocked",
-                    "user is deactivated",
-                    "peer_id_invalid",
-                    "chat not found",
-                    "bot can't initiate conversation",
-                    "forbidden",
+
+            if has_next_target and any(m in err_text for m in _stale_target_markers):
+                LOGGER.info(
+                    "Auto-DM retrying direct user_id=%s after target=%s error=%s",
+                    user_id,
+                    target_chat_id,
+                    err_raw,
                 )
-            ):
+                continue
+
+            if any(marker in err_text for marker in _permanent_markers):
                 return "drop", 0.0
 
+            # 2. If photo send failed for a non-permanent reason, try text DM fallback with exact same caption & buttons
+            if card_bytes:
+                res_text = await send_rich_panel(
+                    target_chat_id,
+                    title=None,
+                    body_html=caption_html,
+                    buttons=button_rows,
+                    photo_bytes=None,
+                    typing_effect=False,
+                    disable_web_page_preview=True,
+                    fallback_client=client,
+                )
+                if res_text.get("ok"):
+                    msg_res = res_text.get("result")
+                    msg_id = msg_res.get("message_id") if isinstance(msg_res, dict) else getattr(msg_res, "id", None)
+                    LOGGER.info(
+                        "Auto-DM TEXT FALLBACK SENT source=%s user=%s target=%s group=%s mode=%s msg_id=%s",
+                        source,
+                        user_id,
+                        target_chat_id,
+                        chat_id,
+                        res_text.get("mode"),
+                        msg_id,
+                    )
+                    return "sent", 0.0
+                err_text = str(res_text.get("error") or "").lower()
+                last_err_text = err_text
+                LOGGER.warning("Auto-DM text fallback failed user=%s group=%s error=%s", user_id, chat_id, err_text)
+                m_flood = re.search(r"retry after\s+(\d+)", err_text)
+                if m_flood:
+                    n = int(m_flood.group(1))
+                    return "flood", max(1.5, min(120.0, float(n + 1)))
+                if has_next_target and any(m in err_text for m in _stale_target_markers):
+                    continue
+                if any(marker in err_text for marker in _permanent_markers):
+                    return "drop", 0.0
+
+        if any(marker in last_err_text for marker in _permanent_markers):
+            return "drop", 0.0
         return "retry", 5.0
 
     except errors.FloodWait as fw:
@@ -710,9 +757,13 @@ async def _send_welcome_dm_job(client, job: Dict[str, Any]) -> Tuple[str, float]
 
 async def _welcome_dm_worker_loop() -> None:
     ev = _get_worker_event()
+    last_recover_at = 0.0
     while True:
         try:
             now = time.time()
+            if (now - last_recover_at) >= 60.0:
+                await _recover_stale_jobs(now)
+                last_recover_at = now
             job = await queue_col.find_one_and_update(
                 {"status": "pending", "next_attempt_at": {"$lte": now}},
                 {"$set": {"status": "processing", "started_at": now}},
@@ -779,8 +830,98 @@ async def _welcome_dm_worker_loop() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Fast Non-Blocking Join-Request Handler (<5ms Enqueue)
+# Fast Non-Blocking Join-Request & Normal-Join Handlers (<5ms Enqueue)
 # ---------------------------------------------------------------------------
+
+def is_normal_group_join(old_member: Any, new_member: Any) -> bool:
+    """Return True strictly when a human transitions from outside a group into member status."""
+    if new_member is None:
+        return False
+    user = getattr(new_member, "user", None)
+    if not user or getattr(user, "is_bot", False):
+        return False
+
+    new_status = getattr(new_member, "status", None)
+    new_is_member = bool(getattr(new_member, "is_member", False))
+    joined_now = (new_status == enums.ChatMemberStatus.MEMBER) or (
+        new_status == enums.ChatMemberStatus.RESTRICTED and new_is_member
+    )
+    if not joined_now:
+        return False
+
+    if old_member is None:
+        return True
+    old_status = getattr(old_member, "status", None)
+    old_is_member = bool(getattr(old_member, "is_member", False))
+    was_outside = old_status in (
+        None,
+        enums.ChatMemberStatus.LEFT,
+        enums.ChatMemberStatus.BANNED,
+    ) or (old_status == enums.ChatMemberStatus.RESTRICTED and not old_is_member)
+    return was_outside
+
+
+async def _enqueue_welcome_dm_job(
+    chat: Any,
+    user: Any,
+    *,
+    target_chat_id: Optional[int] = None,
+    source: str = "join_request",
+    cooldown_seconds: int = DEFAULT_COOLDOWN_SECONDS,
+) -> bool:
+    chat_id = int(chat.id)
+    user_id = int(user.id)
+    resolved_target = int(target_chat_id or user_id)
+    if not await _check_and_mark_cooldown(chat_id, user_id, cooldown_seconds):
+        LOGGER.info(
+            "Auto-DM skipped (cooldown %ss) source=%s user=%s group=%s",
+            cooldown_seconds,
+            source,
+            user_id,
+            chat_id,
+        )
+        return False
+
+    first = str(getattr(user, "first_name", "") or "").strip()
+    last = str(getattr(user, "last_name", "") or "").strip()
+    user_name = " ".join(p for p in (first, last) if p).strip() or "Friend"
+    group_title = str(getattr(chat, "title", "") or "this group").strip()
+    group_desc = str(getattr(chat, "description", "") or "").strip()
+    now = time.time()
+    job_id = f"{chat_id}:{user_id}"
+
+    await queue_col.update_one(
+        {"_id": job_id},
+        {
+            "$set": {
+                "_id": job_id,
+                "user_id": user_id,
+                "target_chat_id": resolved_target,
+                "chat_id": chat_id,
+                "source": source,
+                "user_name": user_name[:64],
+                "group_title": group_title[:96],
+                "group_desc": group_desc[:1024],
+                "status": "pending",
+                "attempts": 0,
+                "created_at": now,
+                "next_attempt_at": now,
+            }
+        },
+        upsert=True,
+    )
+    LOGGER.info(
+        "Auto-DM enqueued source=%s user=%s target=%s group=%s (%s)",
+        source,
+        user_id,
+        resolved_target,
+        chat_id,
+        group_title,
+    )
+    ensure_welcome_worker_started()
+    _get_worker_event().set()
+    return True
+
 
 @app.on_chat_join_request()
 async def on_join_request_enqueue(client, req: ChatJoinRequest):
@@ -800,43 +941,45 @@ async def on_join_request_enqueue(client, req: ChatJoinRequest):
         if not cfg.get("enabled", True):
             return
 
-        chat_id = int(chat.id)
-        user_id = int(user.id)
-        target_chat_id = int(getattr(req, "user_chat_id", 0) or user_id)
+        target_chat_id = int(getattr(req, "user_chat_id", 0) or user.id)
         cooldown_sec = int(cfg.get("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS))
-        if not await _check_and_mark_cooldown(chat_id, user_id, cooldown_sec):
-            LOGGER.info("Auto-DM skipped (cooldown %ss) user=%s group=%s", cooldown_sec, user_id, chat_id)
+        await _enqueue_welcome_dm_job(
+            chat,
+            user,
+            target_chat_id=target_chat_id,
+            source="join_request",
+            cooldown_seconds=cooldown_sec,
+        )
+    except Exception as exc:
+        LOGGER.warning("Auto-DM join-request enqueue error: %s", exc)
+
+
+@app.on_chat_member_updated()
+async def on_normal_join_enqueue(client, update: ChatMemberUpdated):
+    try:
+        chat = getattr(update, "chat", None)
+        if not chat or chat.type not in (
+            enums.ChatType.GROUP,
+            enums.ChatType.SUPERGROUP,
+        ):
+            return
+        old_member = getattr(update, "old_chat_member", None)
+        new_member = getattr(update, "new_chat_member", None)
+        if not is_normal_group_join(old_member, new_member):
             return
 
-        first = str(getattr(user, "first_name", "") or "").strip()
-        last = str(getattr(user, "last_name", "") or "").strip()
-        user_name = " ".join(p for p in (first, last) if p).strip() or "Friend"
-        group_title = str(getattr(chat, "title", "") or "this group").strip()
-        group_desc = str(getattr(chat, "description", "") or "").strip()
-        now = time.time()
-        job_id = f"{chat_id}:{user_id}"
+        cfg = await get_auto_dm_config()
+        if not cfg.get("join_enabled", False):
+            return
 
-        await queue_col.update_one(
-            {"_id": job_id},
-            {
-                "$set": {
-                    "_id": job_id,
-                    "user_id": user_id,
-                    "target_chat_id": target_chat_id,
-                    "chat_id": chat_id,
-                    "user_name": user_name[:64],
-                    "group_title": group_title[:96],
-                    "group_desc": group_desc[:1024],
-                    "status": "pending",
-                    "attempts": 0,
-                    "created_at": now,
-                    "next_attempt_at": now,
-                }
-            },
-            upsert=True,
+        user = new_member.user
+        cooldown_sec = int(cfg.get("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS))
+        await _enqueue_welcome_dm_job(
+            chat,
+            user,
+            target_chat_id=int(user.id),
+            source="normal_join",
+            cooldown_seconds=cooldown_sec,
         )
-        LOGGER.info("Auto-DM enqueued user=%s target=%s group=%s (%s)", user_id, target_chat_id, chat_id, group_title)
-        ensure_welcome_worker_started()
-        _get_worker_event().set()
     except Exception as exc:
-        LOGGER.warning("Auto-DM enqueue error: %s", exc)
+        LOGGER.warning("Auto-DM normal-join enqueue error: %s", exc)

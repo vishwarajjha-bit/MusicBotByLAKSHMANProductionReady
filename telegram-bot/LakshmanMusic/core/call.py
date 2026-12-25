@@ -94,9 +94,11 @@ async def _send_stream_card(
     except Exception:
         pass
 
+    rich_supported = True
     try:
-        from LakshmanMusic.utils.rich_ui import send_rich_music_card
+        from LakshmanMusic.utils.rich_ui import is_rich_supported, send_rich_music_card
 
+        rich_supported = is_rich_supported()
         rich_msg = await send_rich_music_card(
             chat_id,
             photo=photo,
@@ -106,9 +108,12 @@ async def _send_stream_card(
         )
         if rich_msg is not None:
             return rich_msg
+        rich_supported = is_rich_supported()
     except Exception:
         pass
 
+    if rich_supported:
+        return None
     if photo:
         try:
             return await app.send_photo(
@@ -1486,6 +1491,8 @@ class Call(PyTgCalls):
                 await self.stop_stream_force(chat_id)
                 return
 
+            # Re-check queue after awaits so a track queued via /play near track end always wins over Autoplay
+            check = db.get(chat_id)
             # Smart Autoplay (consumes pre-downloaded cache immediately when available)
             if not check and popped and await get_autoplay(chat_id):
                 from LakshmanMusic.utils.autoplay_prefetch import resolve_or_consume_autoplay

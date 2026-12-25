@@ -28,7 +28,7 @@ import httpx
 
 LOGGER = logging.getLogger(__name__)
 
-_STREAM_CHUNK_BYTES = 524288
+_STREAM_CHUNK_BYTES = 1048576
 _MAX_RANGE_RESUMES = 6
 
 _HTTP_CLIENT: Optional[httpx.AsyncClient] = None
@@ -37,6 +37,7 @@ _INFLIGHT_DOWNLOADS: Dict[str, asyncio.Task] = {}
 _INFLIGHT_WAITERS: Dict[str, int] = {}
 _VALIDATED_LOCAL_CACHE: Dict[str, Tuple[int, int, str]] = {}
 _PROBED_VIDEO_HEIGHT: Dict[str, int] = {}
+_FASTEST_CANDIDATE_KEY: Dict[Tuple[str, str], str] = {}
 
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _YT_URL_RE = re.compile(
@@ -207,11 +208,11 @@ def _get_shared_http_client() -> httpx.AsyncClient:
         return _HTTP_CLIENT
 
     limits = httpx.Limits(
-        max_connections=80,
-        max_keepalive_connections=32,
-        keepalive_expiry=90.0,
+        max_connections=120,
+        max_keepalive_connections=64,
+        keepalive_expiry=180.0,
     )
-    timeout = httpx.Timeout(28.0, connect=2.5, read=22.0)
+    timeout = httpx.Timeout(22.0, connect=2.0, read=14.0)
     try:
         _HTTP_CLIENT = httpx.AsyncClient(
             http2=True,
@@ -967,9 +968,10 @@ async def _stream_to_file(
     expected_duration_sec: int = 0,
     expected_title: Optional[str] = None,
     progress_cb: Optional[Callable] = None,
+    rate_limited_out: Optional[List[bool]] = None,
 ) -> bool:
     """Stream an endpoint (or JSON-resolved CDN URL) directly to `dest_path` with Range resume."""
-    req_timeout = timeout or httpx.Timeout(30.0, connect=2.5, read=24.0)
+    req_timeout = timeout or httpx.Timeout(22.0, connect=2.0, read=14.0)
     resolved_cdn_url: Optional[str] = None
 
     stream_kwargs: Dict[str, Any] = {"timeout": req_timeout}
@@ -978,6 +980,8 @@ async def _stream_to_file(
 
     async with client.stream("GET", url, **stream_kwargs) as resp:
         if _handle_rate_limit_response(api_key, resp):
+            if rate_limited_out is not None:
+                rate_limited_out.append(True)
             return False
         if resp.status_code not in (200, 206):
             return False
@@ -1057,6 +1061,67 @@ async def _stream_to_file(
         )
 
 
+def _candidate_pattern_key(
+    ep: str,
+    params: Optional[Dict[str, str]],
+    api_url: str,
+) -> str:
+    """Stable endpoint pattern key independent of video ID or API key."""
+    base = str(api_url or "").rstrip("/")
+    rel = ep[len(base) :] if base and ep.startswith(base) else ep
+    if "/downloads/" in rel:
+        ext = "mp4" if rel.lower().endswith(".mp4") else "mp3"
+        rel = f"/downloads/*.{ext}"
+    elif "/api/musicbot/play/" in rel:
+        rel = "/api/musicbot/play/*"
+    pkeys = tuple(sorted(k for k in (params or {}).keys() if k != "api_key"))
+    qual = str((params or {}).get("quality") or "")
+    return f"{rel}|{','.join(pkeys)}|q={qual}"
+
+
+def _promote_fastest_candidate(
+    candidates: List[Tuple[str, Optional[Dict[str, str]], str]],
+    api_url: str,
+    dl_type: str,
+) -> List[Tuple[str, Optional[Dict[str, str]], str]]:
+    """Move the previously fastest working endpoint for (api_url, dl_type) to the front."""
+    if not api_url or len(candidates) <= 1:
+        return candidates
+    preferred = _FASTEST_CANDIDATE_KEY.get((api_url.rstrip("/"), dl_type))
+    if not preferred:
+        return candidates
+    direct_items: List[Tuple[str, Optional[Dict[str, str]], str]] = []
+    matched: List[Tuple[str, Optional[Dict[str, str]], str]] = []
+    rest: List[Tuple[str, Optional[Dict[str, str]], str]] = []
+    for item in candidates:
+        ep, params, src = item
+        if src == "direct":
+            direct_items.append(item)
+        elif _candidate_pattern_key(ep, params, api_url) == preferred:
+            matched.append(item)
+        else:
+            rest.append(item)
+    return direct_items + matched + rest
+
+
+def _replace_api_key_in_candidate(
+    ep: str,
+    params: Optional[Dict[str, str]],
+    old_key: str,
+    new_key: str,
+) -> Tuple[str, Optional[Dict[str, str]]]:
+    if not old_key or not new_key or old_key == new_key:
+        return ep, params
+    new_ep = ep.replace(
+        f"/downloads/{urllib.parse.quote(old_key, safe='')}/",
+        f"/downloads/{urllib.parse.quote(new_key, safe='')}/",
+    )
+    new_params = dict(params) if params else None
+    if new_params and "api_key" in new_params:
+        new_params["api_key"] = new_key
+    return new_ep, new_params
+
+
 async def _download_from_single_api(
     query: str,
     dl_type: str,
@@ -1073,9 +1138,9 @@ async def _download_from_single_api(
     client = _get_shared_http_client()
     expected_vidid = _extract_yt_vidid(query) or _extract_yt_vidid(yt_url)
     req_timeout = (
-        httpx.Timeout(90.0, connect=2.5, read=35.0)
+        httpx.Timeout(75.0, connect=2.0, read=28.0)
         if dl_type == "video"
-        else httpx.Timeout(30.0, connect=2.5, read=24.0)
+        else httpx.Timeout(22.0, connect=2.0, read=14.0)
     )
 
     candidates: List[Tuple[str, Optional[Dict[str, str]], str]] = []
@@ -1084,62 +1149,87 @@ async def _download_from_single_api(
     if api_url:
         for ep, params in _build_api_candidates(api_url, query, dl_type, api_key, yt_url=yt_url):
             candidates.append((ep, params, api_url))
+        candidates = _promote_fastest_candidate(candidates, api_url, dl_type)
 
     sd_backup_path: Optional[str] = None
     sd_backup_source: Optional[str] = None
 
     try:
         for ep, params, source_label in candidates:
-            try:
-                if os.path.exists(part_path):
-                    os.remove(part_path)
-            except Exception:
-                pass
-            try:
-                ok = await _stream_to_file(
-                    client,
-                    ep,
-                    params,
-                    part_path,
-                    dl_type=dl_type,
-                    api_key=api_key,
-                    timeout=req_timeout,
-                    expected_vidid=expected_vidid,
-                    expected_duration_sec=expected_duration_sec,
-                    expected_title=expected_title,
-                    progress_cb=progress_cb,
-                )
-                if not ok:
-                    continue
-                valid, status = await _validate_downloaded_media(
-                    part_path,
-                    expected_duration_sec=expected_duration_sec,
-                    expected_title=expected_title,
-                    expected_vidid=expected_vidid,
-                    dl_type=dl_type,
-                )
-                if not valid:
-                    LOGGER.debug("Rejected single-API candidate %s (%s)", ep, status)
-                    continue
+            active_ep, active_params, active_key = ep, params, api_key
+            for attempt in range(2):
+                try:
+                    if os.path.exists(part_path):
+                        os.remove(part_path)
+                except Exception:
+                    pass
+                try:
+                    rate_limited: List[bool] = []
+                    ok = await _stream_to_file(
+                        client,
+                        active_ep,
+                        active_params,
+                        part_path,
+                        dl_type=dl_type,
+                        api_key=active_key,
+                        timeout=req_timeout,
+                        expected_vidid=expected_vidid,
+                        expected_duration_sec=expected_duration_sec,
+                        expected_title=expected_title,
+                        progress_cb=progress_cb,
+                        rate_limited_out=rate_limited,
+                    )
+                    if not ok:
+                        if (
+                            attempt == 0
+                            and rate_limited
+                            and source_label != "direct"
+                            and active_key
+                        ):
+                            next_key = get_api_key()
+                            if next_key and next_key != active_key:
+                                active_ep, active_params = _replace_api_key_in_candidate(
+                                    active_ep, active_params, active_key, next_key
+                                )
+                                active_key = next_key
+                                continue
+                        break
+                    valid, status = await _validate_downloaded_media(
+                        part_path,
+                        expected_duration_sec=expected_duration_sec,
+                        expected_title=expected_title,
+                        expected_vidid=expected_vidid,
+                        dl_type=dl_type,
+                    )
+                    if not valid:
+                        LOGGER.debug("Rejected single-API candidate %s (%s)", active_ep, status)
+                        break
 
-                # For video downloads, if /download returned 360p, keep it as SD backup and try /extract for 720p HD
-                if (
-                    dl_type == "video"
-                    and ep.endswith("/download")
-                    and sd_backup_path is None
-                    and 0 < _get_probed_video_height(part_path) < 480
-                ):
-                    sd_backup_path = f"{part_path}.sd_backup"
-                    sd_backup_source = f"{source_label}|{status}"
-                    os.replace(part_path, sd_backup_path)
-                    _record_probed_video_height(sd_backup_path, _get_probed_video_height(part_path))
-                    continue
+                    # Remember the fastest winning endpoint pattern for subsequent downloads
+                    if source_label != "direct" and api_url:
+                        _FASTEST_CANDIDATE_KEY[(api_url.rstrip("/"), dl_type)] = _candidate_pattern_key(
+                            ep, params, api_url
+                        )
 
-                return part_path, f"{source_label}|{status}"
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                LOGGER.debug("Single-API candidate failed (%s): %s", ep, exc)
+                    # For video downloads, if /download returned 360p, keep it as SD backup and try /extract for 720p HD
+                    if (
+                        dl_type == "video"
+                        and active_ep.endswith("/download")
+                        and sd_backup_path is None
+                        and 0 < _get_probed_video_height(part_path) < 480
+                    ):
+                        sd_backup_path = f"{part_path}.sd_backup"
+                        sd_backup_source = f"{source_label}|{status}"
+                        os.replace(part_path, sd_backup_path)
+                        _record_probed_video_height(sd_backup_path, _get_probed_video_height(part_path))
+                        break
+
+                    return part_path, f"{source_label}|{status}"
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    LOGGER.debug("Single-API candidate failed (%s): %s", active_ep, exc)
+                    break
 
         # If HD extract failed, promote the verified SD backup immediately
         if sd_backup_path and os.path.isfile(sd_backup_path):

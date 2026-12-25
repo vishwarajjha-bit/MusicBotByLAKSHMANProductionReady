@@ -68,9 +68,11 @@ async def _cb_reply_photo_or_text(message, photo, caption: str, reply_markup):
     except Exception:
         pass
 
+    rich_supported = True
     try:
-        from LakshmanMusic.utils.rich_ui import send_rich_music_card
+        from LakshmanMusic.utils.rich_ui import is_rich_supported, send_rich_music_card
 
+        rich_supported = is_rich_supported()
         rich_msg = await send_rich_music_card(
             target_chat_id,
             photo=photo,
@@ -80,9 +82,12 @@ async def _cb_reply_photo_or_text(message, photo, caption: str, reply_markup):
         )
         if rich_msg is not None:
             return rich_msg
+        rich_supported = is_rich_supported()
     except Exception:
         pass
 
+    if rich_supported:
+        return None
     if photo:
         try:
             return await message.reply_photo(
@@ -284,6 +289,10 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                 and cb_msg_id is not None
                 and mystic.id == cb_msg_id
             ):
+                await mystic.edit_reply_markup(reply_markup=markup)
+                if not getattr(mystic, "_last_edit_ok", True):
+                    await CallbackQuery.edit_message_reply_markup(reply_markup=markup)
+            elif mystic is not None and getattr(mystic, "is_rich_card", False):
                 await mystic.edit_reply_markup(reply_markup=markup)
             elif cb_msg is not None and getattr(cb_msg, "reply_markup", None) is not None:
                 await CallbackQuery.edit_message_reply_markup(reply_markup=markup)

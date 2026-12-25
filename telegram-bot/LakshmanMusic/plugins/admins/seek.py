@@ -14,8 +14,10 @@ from LakshmanMusic import YouTube, app
 from LakshmanMusic.core.call import Lakshman
 from LakshmanMusic.misc import db
 from LakshmanMusic.utils import AdminRightsCheck, seconds_to_min
+from LakshmanMusic.utils.database import music_on
 from LakshmanMusic.utils.group_controls import schedule_ephemeral_delete
-from LakshmanMusic.utils.inline import close_markup
+from LakshmanMusic.utils.inline import close_markup, stream_markup_timer
+from pyrogram.types import InlineKeyboardMarkup
 from config import BANNED_USERS
 
 
@@ -93,6 +95,27 @@ async def seek_comm(cli, message: Message, _, chat_id):
     elapsed = min(2, int(round(asyncio.get_running_loop().time() - start_t)))
     final_pos = max(0, min(duration_seconds - 1, to_seek + elapsed))
     db[chat_id][0]["played"] = final_pos
+    try:
+        await music_on(chat_id)
+    except Exception:
+        pass
+    np_msg = db[chat_id][0].get("mystic")
+    if np_msg is not None:
+        try:
+            from LakshmanMusic.plugins.admins.callback import checker as _np_checker
+
+            if getattr(np_msg, "id", None) is not None:
+                _np_checker.setdefault(chat_id, {})[np_msg.id] = True
+        except Exception:
+            pass
+        try:
+            await np_msg.edit_reply_markup(
+                reply_markup=InlineKeyboardMarkup(
+                    stream_markup_timer(_, chat_id, seconds_to_min(final_pos), duration)
+                )
+            )
+        except Exception:
+            pass
     sent = await mystic.edit_text(
         text=_["admin_25"].format(seconds_to_min(final_pos), message.from_user.mention),
         reply_markup=close_markup(_),

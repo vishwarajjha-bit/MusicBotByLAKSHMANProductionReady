@@ -31,6 +31,7 @@ from LakshmanMusic.plugins.misc.join_request_dm import (
     get_auto_dm_stats,
     set_auto_dm_cooldown,
     set_auto_dm_enabled,
+    set_auto_dm_join_enabled,
 )
 from LakshmanMusic.utils.dashboard_video import (
     clear_dashboard_video,
@@ -219,6 +220,8 @@ async def _build_api_manager_view():
 async def _build_auto_dm_view():
     st = await get_auto_dm_stats()
     status_txt = "ENABLED" if st["enabled"] else "DISABLED"
+    join_enabled = bool(st.get("join_enabled", False))
+    join_txt = "ENABLED" if join_enabled else "DISABLED"
     custom_btns = st["custom_buttons"]
     btn_lines = []
     for idx, b in enumerate(custom_btns, start=1):
@@ -228,10 +231,11 @@ async def _build_auto_dm_view():
     btn_note = "\n".join(btn_lines) if btn_lines else "<i>No custom buttons added yet. Row 1 is always Add Me To Group.</i>"
 
     title = f"📨 {sans_bold('Auto-DM Panel')}"
-    body = f"<i>{sans_bold_italic('Join Requests')} — {small_caps('Automated frosted-glass welcome card')}</i>"
+    body = f"<i>{sans_bold_italic('Join Requests & Joins')} — {small_caps('Automated frosted-glass welcome card')}</i>"
     table_headers = [small_caps("Metric"), small_caps("Status")]
     table_rows = [
-        (f"🟢 {small_caps('Status')}" if st["enabled"] else f"🔴 {small_caps('Status')}", f"<b>{status_txt}</b>"),
+        (f"🟢 {small_caps('Request DM')}" if st["enabled"] else f"🔴 {small_caps('Request DM')}", f"<b>{status_txt}</b>"),
+        (f"🟢 {small_caps('Normal Join DM')}" if join_enabled else f"🔴 {small_caps('Normal Join DM')}", f"<b>{join_txt}</b>"),
         (f"⏳ {small_caps('Pending Queue')}", f"<code>{st['pending_queue']}</code>"),
         (f"⏱ {small_caps('Cooldown')}", f"<code>{st['cooldown_label']}</code>"),
         (f"✅ {small_caps('Reached')}", f"<code>{st['reached_users']}</code>"),
@@ -242,10 +246,17 @@ async def _build_auto_dm_view():
     action_buttons = [
         [
             rich_button(
-                small_caps(f"Auto-DM: {'ON' if st['enabled'] else 'OFF'}"),
+                small_caps(f"Request DM: {'ON' if st['enabled'] else 'OFF'}"),
                 callback_data="adm_dm_toggle",
                 style="success" if st["enabled"] else "danger",
             ),
+            rich_button(
+                small_caps(f"Join DM: {'ON' if join_enabled else 'OFF'}"),
+                callback_data="adm_dm_join_toggle",
+                style="success" if join_enabled else "danger",
+            ),
+        ],
+        [
             rich_button(
                 small_caps(f"Cooldown: {st['cooldown_label']}"),
                 callback_data="adm_dm_cd_menu",
@@ -526,7 +537,25 @@ async def cb_admin_router(client, query: CallbackQuery):
     if data == "adm_dm_toggle":
         st = await get_auto_dm_stats()
         await set_auto_dm_enabled(not st["enabled"])
-        await query.answer(f"Auto-DM turned {'OFF' if st['enabled'] else 'ON'}!")
+        await query.answer(f"Request Auto-DM turned {'OFF' if st['enabled'] else 'ON'}!")
+        t, b, t_hdr, t_rows, quote_h, act_btns, ctl_btns = await _build_auto_dm_view()
+        return await edit_rich_panel(
+            chat_id,
+            msg_id,
+            title=t,
+            body_html=b,
+            table_headers=t_hdr,
+            table_rows=t_rows,
+            quote_html=quote_h,
+            action_buttons=act_btns,
+            control_buttons=ctl_btns,
+        )
+
+    if data == "adm_dm_join_toggle":
+        st = await get_auto_dm_stats()
+        cur_join = bool(st.get("join_enabled", False))
+        await set_auto_dm_join_enabled(not cur_join)
+        await query.answer(f"Normal Join Auto-DM turned {'OFF' if cur_join else 'ON'}!")
         t, b, t_hdr, t_rows, quote_h, act_btns, ctl_btns = await _build_auto_dm_view()
         return await edit_rich_panel(
             chat_id,

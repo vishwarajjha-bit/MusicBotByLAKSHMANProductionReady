@@ -60,6 +60,38 @@ async def _get_vc_human_count(chat_id: int) -> int | None:
 
 
 async def _send_card_safe(chat_id: int, photo, caption: str, reply_markup):
+    try:
+        from LakshmanMusic.utils.vc_listeners import (
+            apply_listeners_line_to_caption,
+            get_vc_listener_count,
+        )
+
+        cached_listeners = get_vc_listener_count(chat_id)
+        if cached_listeners > 0:
+            caption = apply_listeners_line_to_caption(caption, cached_listeners)
+    except Exception:
+        pass
+
+    rich_supported = True
+    try:
+        from LakshmanMusic.utils.rich_ui import is_rich_supported, send_rich_music_card
+
+        rich_supported = is_rich_supported()
+        rich_msg = await send_rich_music_card(
+            chat_id,
+            photo=photo,
+            caption_html=caption,
+            reply_markup=reply_markup,
+            fallback_client=app,
+        )
+        if rich_msg is not None:
+            return rich_msg
+        rich_supported = is_rich_supported()
+    except Exception:
+        pass
+
+    if rich_supported:
+        return None
     if photo:
         try:
             return await app.send_photo(

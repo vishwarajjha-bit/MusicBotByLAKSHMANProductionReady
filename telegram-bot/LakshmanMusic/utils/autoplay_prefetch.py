@@ -641,6 +641,9 @@ async def resolve_or_consume_autoplay(
 ) -> bool:
     from LakshmanMusic.utils.mplay_guard import is_mplay_enabled_for_stream
 
+    # If a user already queued a track (e.g. /play near end of previous song), never preempt or wipe it!
+    if db.get(chat_id):
+        return True
     if not (await is_mplay_enabled_for_stream(chat_id, target_chat_id))[0]:
         PRELOADED_AUTOPLAY.pop(chat_id, None)
         return False
@@ -660,6 +663,9 @@ async def resolve_or_consume_autoplay(
                 await asyncio.wait_for(asyncio.shield(task), timeout=18.0)
             except Exception:
                 pass
+
+    if db.get(chat_id):
+        return True
 
     candidate_details: Optional[Dict[str, Any]] = None
     fp: Optional[str] = None
@@ -694,7 +700,11 @@ async def resolve_or_consume_autoplay(
         candidates = await _pick_autoplay_candidates(
             chat_id, popped_vid, popped_title, limit=4, seed_id=seed_id
         )
+        if db.get(chat_id):
+            return True
         for cand in candidates[:3]:
+            if db.get(chat_id):
+                return True
             c_vid = str(cand["vidid"])
             c_dur_sec = _parse_dur_seconds(cand.get("duration_min") or 0)
             c_title = str(cand.get("title") or "").strip()
@@ -715,18 +725,25 @@ async def resolve_or_consume_autoplay(
             except Exception:
                 continue
 
+    # Re-check after all awaits: if user ran /play while Autoplay was resolving, keep user's song at front!
+    if db.get(chat_id):
+        return True
     if not candidate_details or not fp:
+        return False
+    if not await get_autoplay(chat_id):
         return False
 
     if not (await is_mplay_enabled_for_stream(chat_id, target_chat_id))[0]:
         PRELOADED_AUTOPLAY.pop(chat_id, None)
         return False
+    if db.get(chat_id):
+        return True
 
     c_vid = str(candidate_details["vidid"])
     c_title = str(candidate_details["title"])
     c_dur = str(candidate_details.get("duration_min") or "03:30")
     record_played_track(chat_id, c_vid, c_title)
-    db[chat_id] = []
+    db.setdefault(chat_id, [])
     if is_video_autoplay:
         await add_active_video_chat(chat_id)
     else:

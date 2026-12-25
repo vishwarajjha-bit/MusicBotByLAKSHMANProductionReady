@@ -183,9 +183,11 @@ async def _send_card_or_text(
     except Exception:
         pass
 
+    rich_supported = True
     try:
-        from LakshmanMusic.utils.rich_ui import send_rich_music_card
+        from LakshmanMusic.utils.rich_ui import is_rich_supported, send_rich_music_card
 
+        rich_supported = is_rich_supported()
         rich_msg = await send_rich_music_card(
             original_chat_id,
             photo=photo,
@@ -196,9 +198,12 @@ async def _send_card_or_text(
         )
         if rich_msg is not None:
             return rich_msg
+        rich_supported = is_rich_supported()
     except Exception:
         pass
 
+    if rich_supported:
+        return None
     if mystic is not None and photo:
         try:
             return await mystic.edit_media(
