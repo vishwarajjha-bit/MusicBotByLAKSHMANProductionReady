@@ -203,6 +203,27 @@ async def _send_card_or_text(
         pass
 
     if rich_supported:
+        # One last no-photo Rich retry so a loading card is never left stranded on screen
+        try:
+            from LakshmanMusic.utils.rich_ui import send_rich_music_card
+
+            rich_retry = await send_rich_music_card(
+                original_chat_id,
+                photo=None,
+                caption_html=caption,
+                reply_markup=reply_markup,
+                fallback_client=app,
+                mystic=mystic,
+            )
+            if rich_retry is not None:
+                return rich_retry
+        except Exception:
+            pass
+        if mystic is not None:
+            try:
+                await mystic.delete()
+            except Exception:
+                pass
         return None
     if mystic is not None and photo:
         try:
@@ -693,20 +714,56 @@ async def _stream_impl(
                         if result.get("duration_estimated")
                         else (int(time_to_seconds(duration_min) or 0) if duration_min else 0)
                     )
-                    file_path, direct = await YouTube.download(
-                        vidid,
-                        mystic,
-                        videoid=True,
-                        video=status,
-                        expected_duration_sec=exp_sec,
-                        expected_title=result.get("title") or title,
-                        progress_cb=progress_ctrl.report_bytes,
+                    dl_timeout_sec = 52.0 if status else 28.0
+                    file_path, direct = await asyncio.wait_for(
+                        YouTube.download(
+                            vidid,
+                            mystic,
+                            videoid=True,
+                            video=status,
+                            expected_duration_sec=exp_sec,
+                            expected_title=result.get("title") or title,
+                            progress_cb=progress_ctrl.report_bytes,
+                        ),
+                        timeout=dl_timeout_sec,
                     )
                 except asyncio.CancelledError:
                     raise
+                except asyncio.TimeoutError:
+                    file_path = None
                 except Exception as ex:
                     print(ex)
                     file_path = None
+
+            if not file_path and vidid and not is_direct_social:
+                try:
+                    from LakshmanMusic.platforms.api_downloader import resolve_direct_stream_url
+
+                    progress_ctrl.advance_stage(
+                        "Switching to direct stream…",
+                        min_percent=88,
+                        target_percent=95,
+                        mode="video" if status else "audio",
+                    )
+                    direct_fallback = await resolve_direct_stream_url(
+                        link,
+                        dl_type="video" if status else "audio",
+                        query_or_id=vidid,
+                        timeout_sec=5.0,
+                        expected_duration_sec=(
+                            0
+                            if result.get("duration_estimated")
+                            else (int(time_to_seconds(duration_min) or 0) if duration_min else 0)
+                        ),
+                        expected_title=result.get("title") or title,
+                    )
+                    if direct_fallback:
+                        file_path = direct_fallback
+                        direct = False
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    pass
 
             if not file_path and result.get("stream_url"):
                 file_path = result.get("stream_url")

@@ -332,17 +332,26 @@ class LoadingProgressController:
         eta = ""
         elapsed = ""
 
+        stage_text = self._stage
         if self._best_bytes_done > 0:
             size_done = format_bytes_short(self._best_bytes_done)
             dt = max(0.2, now - (self._bytes_started_at or self._started_at))
             bps = self._best_bytes_done / dt
-            if bps >= 1024:
-                speed = format_bytes_short(bps)
-            if self._best_bytes_total > 0:
-                size_total = format_bytes_short(max(self._best_bytes_done, self._best_bytes_total))
-                rem_bytes = max(0, self._best_bytes_total - self._best_bytes_done)
-                if bps > 0 and rem_bytes > 0:
-                    eta = format_eta_short(rem_bytes / bps)
+            stalled = self._last_bytes_ts > 0 and (now - self._last_bytes_ts) > 4.0
+            if stalled:
+                # Stream stopped delivering bytes; show honest stalled/retry status instead of frozen ETA
+                size_done = ""
+                size_total = ""
+                elapsed = format_eta_short(int(now - self._started_at))
+                stage_text = "Retrying stream…"
+            else:
+                if bps >= 1024:
+                    speed = format_bytes_short(bps)
+                if self._best_bytes_total > 0:
+                    size_total = format_bytes_short(max(self._best_bytes_done, self._best_bytes_total))
+                    rem_bytes = max(0, self._best_bytes_total - self._best_bytes_done)
+                    if bps > 0 and rem_bytes > 0:
+                        eta = format_eta_short(rem_bytes / bps)
         else:
             sec_elapsed = int(now - self._started_at)
             if sec_elapsed >= 1:
@@ -350,7 +359,7 @@ class LoadingProgressController:
 
         return render_loading_bar(
             self._current_pct,
-            self._stage,
+            stage_text,
             title=self._title,
             mode=self._mode,
             channel=self._channel,
@@ -447,6 +456,15 @@ class LoadingProgressController:
             done_b = max(0, int(downloaded))
             tot_b = max(0, int(total))
         except (TypeError, ValueError):
+            return
+        if done_b == 0 and tot_b == 0:
+            # Explicit candidate-switch reset sentinel so retry streams never freeze at old bytes/ETA
+            self._best_bytes_done = 0
+            self._best_bytes_total = 0
+            self._bytes_started_at = 0.0
+            self._last_bytes_ts = 0.0
+            self._stage = stage or "Retrying stream…"
+            self.schedule_text(self._render_live_card(), percent=self._current_pct, force=True)
             return
         if done_b <= 0:
             return

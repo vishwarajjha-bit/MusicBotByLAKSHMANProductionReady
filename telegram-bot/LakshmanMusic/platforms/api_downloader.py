@@ -28,8 +28,11 @@ import httpx
 
 LOGGER = logging.getLogger(__name__)
 
-_STREAM_CHUNK_BYTES = 1048576
-_MAX_RANGE_RESUMES = 6
+_STREAM_CHUNK_BYTES = 262144
+_MAX_RANGE_RESUMES = 2
+_VIDEO_DOWNLOAD_DEADLINE_SEC = 45.0
+_AUDIO_DOWNLOAD_DEADLINE_SEC = 22.0
+_HD_UPGRADE_TIMEOUT_SEC = 10.0
 
 _HTTP_CLIENT: Optional[httpx.AsyncClient] = None
 _HTTP_CLIENT_LOOP_ID: Optional[int] = None
@@ -210,24 +213,18 @@ def _get_shared_http_client() -> httpx.AsyncClient:
     limits = httpx.Limits(
         max_connections=120,
         max_keepalive_connections=64,
-        keepalive_expiry=180.0,
+        keepalive_expiry=120.0,
     )
-    timeout = httpx.Timeout(22.0, connect=2.0, read=14.0)
-    try:
-        _HTTP_CLIENT = httpx.AsyncClient(
-            http2=True,
-            follow_redirects=True,
-            limits=limits,
-            timeout=timeout,
-            headers=_BROWSER_HEADERS,
-        )
-    except Exception:
-        _HTTP_CLIENT = httpx.AsyncClient(
-            follow_redirects=True,
-            limits=limits,
-            timeout=timeout,
-            headers=_BROWSER_HEADERS,
-        )
+    timeout = httpx.Timeout(25.0, connect=3.0, read=12.0, write=12.0, pool=5.0)
+    # Use HTTP/1.1 keep-alive: httpx HTTP/2 frequently hits flow-control stalls on 30MB+ video streams
+    # behind Cloudflare/nginx proxies.
+    _HTTP_CLIENT = httpx.AsyncClient(
+        http2=False,
+        follow_redirects=True,
+        limits=limits,
+        timeout=timeout,
+        headers=_BROWSER_HEADERS,
+    )
     _HTTP_CLIENT_LOOP_ID = loop_id
     return _HTTP_CLIENT
 
@@ -639,7 +636,15 @@ async def _probe_media_info(filepath: str, timeout_sec: float = 5.0) -> Optional
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_sec)
+        try:
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_sec)
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+            except Exception:
+                pass
+            return None
         if proc.returncode != 0 or not stdout:
             return None
         data = json.loads(stdout.decode("utf-8", "ignore") or "{}")
@@ -1132,15 +1137,17 @@ async def _download_from_single_api(
     expected_title: Optional[str] = None,
     progress_cb: Optional[Callable] = None,
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Download directly from the single configured `API_URL` (with HD 720p upgrade & SD fallback)."""
+    """Download directly from the single configured `API_URL` (with bounded deadline & SD fallback)."""
     api_url = get_api_url()
     api_key = get_api_key()
     client = _get_shared_http_client()
     expected_vidid = _extract_yt_vidid(query) or _extract_yt_vidid(yt_url)
+    deadline_sec = _VIDEO_DOWNLOAD_DEADLINE_SEC if dl_type == "video" else _AUDIO_DOWNLOAD_DEADLINE_SEC
+    deadline_at = time.monotonic() + deadline_sec
     req_timeout = (
-        httpx.Timeout(75.0, connect=2.0, read=28.0)
+        httpx.Timeout(35.0, connect=3.0, read=12.0, write=12.0, pool=5.0)
         if dl_type == "video"
-        else httpx.Timeout(22.0, connect=2.0, read=14.0)
+        else httpx.Timeout(18.0, connect=2.5, read=10.0, write=10.0, pool=5.0)
     )
 
     candidates: List[Tuple[str, Optional[Dict[str, str]], str]] = []
@@ -1155,7 +1162,28 @@ async def _download_from_single_api(
     sd_backup_source: Optional[str] = None
 
     try:
-        for ep, params, source_label in candidates:
+        for cand_idx, (ep, params, source_label) in enumerate(candidates):
+            remaining_sec = deadline_at - time.monotonic()
+            if remaining_sec <= 1.0:
+                LOGGER.warning(
+                    "Download deadline (%.1fs) reached for %s (%s); stopping candidate loop.",
+                    deadline_sec,
+                    expected_vidid or query,
+                    dl_type,
+                )
+                break
+            if cand_idx > 0 and progress_cb is not None:
+                await _emit_progress(progress_cb, 0, 0)
+            cand_budget = min(remaining_sec, _HD_UPGRADE_TIMEOUT_SEC) if sd_backup_path else remaining_sec
+            cand_timeout = (
+                httpx.Timeout(
+                    min(35.0 if dl_type == "video" else 18.0, cand_budget),
+                    connect=3.0,
+                    read=min(12.0 if dl_type == "video" else 10.0, max(3.0, cand_budget)),
+                    write=10.0,
+                    pool=5.0,
+                )
+            )
             active_ep, active_params, active_key = ep, params, api_key
             for attempt in range(2):
                 try:
@@ -1165,19 +1193,22 @@ async def _download_from_single_api(
                     pass
                 try:
                     rate_limited: List[bool] = []
-                    ok = await _stream_to_file(
-                        client,
-                        active_ep,
-                        active_params,
-                        part_path,
-                        dl_type=dl_type,
-                        api_key=active_key,
-                        timeout=req_timeout,
-                        expected_vidid=expected_vidid,
-                        expected_duration_sec=expected_duration_sec,
-                        expected_title=expected_title,
-                        progress_cb=progress_cb,
-                        rate_limited_out=rate_limited,
+                    ok = await asyncio.wait_for(
+                        _stream_to_file(
+                            client,
+                            active_ep,
+                            active_params,
+                            part_path,
+                            dl_type=dl_type,
+                            api_key=active_key,
+                            timeout=cand_timeout,
+                            expected_vidid=expected_vidid,
+                            expected_duration_sec=expected_duration_sec,
+                            expected_title=expected_title,
+                            progress_cb=progress_cb,
+                            rate_limited_out=rate_limited,
+                        ),
+                        timeout=max(2.0, cand_budget),
                     )
                     if not ok:
                         if (
@@ -1185,6 +1216,7 @@ async def _download_from_single_api(
                             and rate_limited
                             and source_label != "direct"
                             and active_key
+                            and (deadline_at - time.monotonic()) > 3.0
                         ):
                             next_key = get_api_key()
                             if next_key and next_key != active_key:
@@ -1212,11 +1244,13 @@ async def _download_from_single_api(
                         )
 
                     # For video downloads, if /download returned 360p, keep it as SD backup and try /extract for 720p HD
+                    # ONLY if enough time budget remains.
                     if (
                         dl_type == "video"
                         and active_ep.endswith("/download")
                         and sd_backup_path is None
                         and 0 < _get_probed_video_height(part_path) < 480
+                        and (deadline_at - time.monotonic()) >= 8.0
                     ):
                         sd_backup_path = f"{part_path}.sd_backup"
                         sd_backup_source = f"{source_label}|{status}"
@@ -1227,11 +1261,14 @@ async def _download_from_single_api(
                     return part_path, f"{source_label}|{status}"
                 except asyncio.CancelledError:
                     raise
+                except asyncio.TimeoutError:
+                    LOGGER.warning("Single-API candidate timed out (%.1fs): %s", cand_budget, active_ep)
+                    break
                 except Exception as exc:
                     LOGGER.debug("Single-API candidate failed (%s): %s", active_ep, exc)
                     break
 
-        # If HD extract failed, promote the verified SD backup immediately
+        # If HD extract failed or timed out, promote the verified SD backup immediately
         if sd_backup_path and os.path.isfile(sd_backup_path):
             os.replace(sd_backup_path, part_path)
             h = _get_probed_video_height(sd_backup_path)
