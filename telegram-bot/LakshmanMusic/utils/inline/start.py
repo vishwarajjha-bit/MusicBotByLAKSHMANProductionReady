@@ -128,7 +128,7 @@ def private_panel_groups(_, is_sudo: bool = False):
         [
             InlineKeyboardButton(
                 text="DEVELOPER",
-                url="https://t.me/LakshmanX",
+                url="https://t.me/AmourVex",
             )
         ]
     )
