@@ -104,3 +104,88 @@ async def now_playing_lyrics_cb(client, query: CallbackQuery):
             "Start the bot in DM first to receive lyrics privately!",
             show_alert=True,
         )
+
+
+@app.on_callback_query(filters.regex(r"^LiveLyrics\|(-?\d+)$") & ~BANNED_USERS)
+async def live_lyrics_open_cb(client, query: CallbackQuery):
+    import asyncio
+    from LakshmanMusic.utils.live_lyrics import fetch_live_lyrics, start_live_lyrics_session
+
+    chat_id = int(query.matches[0].group(1))
+    playing = db.get(chat_id)
+    if not playing:
+        return await query.answer("No track is currently playing in Voice Chat.", show_alert=True)
+
+    head = playing[0]
+    raw_title = str(head.get("title") or "").strip()
+    dur_sec = int(head.get("seconds") or 0)
+    if not raw_title:
+        return await query.answer("Track title unavailable.", show_alert=True)
+
+    try:
+        lyrics_data = await asyncio.wait_for(
+            fetch_live_lyrics(raw_title, duration_sec=dur_sec),
+            timeout=8.0,
+        )
+    except asyncio.TimeoutError:
+        return await query.answer("Lyrics lookup timed out — try again.", show_alert=True)
+
+    if not lyrics_data:
+        return await query.answer("Lyrics not found for this track.", show_alert=True)
+
+    # Re-check queue head in case the track changed while fetching lyrics
+    current_playing = db.get(chat_id)
+    if not current_playing:
+        return await query.answer("Playback ended.", show_alert=True)
+    current_head = current_playing[0]
+    reply_msg_id = getattr(getattr(query, "message", None), "id", None)
+
+    try:
+        await query.answer(
+            "🎶 Live synced lyrics opened!" if lyrics_data.synced else "📝 Lyrics opened (est. sync)!",
+            show_alert=False,
+        )
+    except Exception:
+        pass
+
+    session = await start_live_lyrics_session(
+        chat_id,
+        current_head,
+        lyrics_data,
+        reply_to_message_id=reply_msg_id,
+    )
+    if session is None:
+        LOGGER.warning("Could not open live lyrics Rich card in chat=%s", chat_id)
+
+
+@app.on_callback_query(filters.regex(r"^LyricsRefresh\|(-?\d+)$") & ~BANNED_USERS)
+async def live_lyrics_refresh_cb(client, query: CallbackQuery):
+    from LakshmanMusic.utils.live_lyrics import refresh_live_lyrics_session
+
+    chat_id = int(query.matches[0].group(1))
+    ok = await refresh_live_lyrics_session(chat_id)
+    if ok:
+        await query.answer("🔄 Lyrics re-synced!", show_alert=False)
+    else:
+        await query.answer("No active live lyrics card — tap 📝 Lyrics on the player.", show_alert=True)
+
+
+@app.on_callback_query(filters.regex(r"^LyricsClose\|(-?\d+)$") & ~BANNED_USERS)
+async def live_lyrics_close_cb(client, query: CallbackQuery):
+    from LakshmanMusic.utils.live_lyrics import stop_live_lyrics_session
+
+    chat_id = int(query.matches[0].group(1))
+    stopped = await stop_live_lyrics_session(chat_id, delete_message=True)
+    if not stopped:
+        # Card may already be stale/orphaned after a restart -> delete the tapped message cleanly
+        msg = getattr(query, "message", None)
+        if msg is not None:
+            try:
+                await msg.delete()
+            except Exception:
+                pass
+    try:
+        await query.answer("Closed.", show_alert=False)
+    except Exception:
+        pass
+

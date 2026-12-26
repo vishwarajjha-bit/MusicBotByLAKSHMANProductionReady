@@ -112,6 +112,14 @@ def _autoplay_button(chat_id: int | str):
     )
 
 
+def _lyrics_button(chat_id: int | str):
+    return styled_button(
+        text=f"📝 {small_caps('lyrics')}",
+        style="primary",
+        callback_data=f"LiveLyrics|{chat_id}",
+    )
+
+
 def _add_to_group_button():
     username = str(getattr(app, "username", "") or "").strip().lstrip("@")
     if not username:
@@ -144,6 +152,7 @@ def stream_markup_timer(_, chat_id, played, dur):
         ],
         [
             _autoplay_button(chat_id),
+            _lyrics_button(chat_id),
         ],
     ]
     add_btn = _add_to_group_button()
@@ -163,6 +172,7 @@ def stream_markup(_, chat_id):
         ],
         [
             _autoplay_button(chat_id),
+            _lyrics_button(chat_id),
         ],
     ]
     add_btn = _add_to_group_button()
