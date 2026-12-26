@@ -112,6 +112,17 @@ def _autoplay_button(chat_id: int | str):
     )
 
 
+def _add_to_group_button():
+    username = str(getattr(app, "username", "") or "").strip().lstrip("@")
+    if not username:
+        return None
+    return styled_button(
+        text="ADD TO YOUR GROUP +",
+        style="success",
+        url=f"https://t.me/{username}?startgroup=true",
+    )
+
+
 def stream_markup_timer(_, chat_id, played, dur):
     buttons = [
         [
@@ -132,6 +143,9 @@ def stream_markup_timer(_, chat_id, played, dur):
             _autoplay_button(chat_id),
         ],
     ]
+    add_btn = _add_to_group_button()
+    if add_btn is not None:
+        buttons.append([add_btn])
     return buttons
 
 
@@ -148,6 +162,9 @@ def stream_markup(_, chat_id):
             _autoplay_button(chat_id),
         ],
     ]
+    add_btn = _add_to_group_button()
+    if add_btn is not None:
+        buttons.append([add_btn])
     return buttons
 
 
