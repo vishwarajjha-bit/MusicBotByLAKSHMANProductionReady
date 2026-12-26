@@ -116,8 +116,11 @@ def _add_to_group_button():
     username = str(getattr(app, "username", "") or "").strip().lstrip("@")
     if not username:
         return None
+    # Telegram Rich <tg-button> has no width/stretch attribute and strips normal spaces;
+    # symmetric Braille Pattern Blank padding keeps the pill wide inside the Rich bubble.
+    pad = "\u2800" * 6
     return styled_button(
-        text="ADD TO YOUR GROUP +",
+        text=f"{pad}ADD TO YOUR GROUP +{pad}",
         style="success",
         url=f"https://t.me/{username}?startgroup=true",
     )

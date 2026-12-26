@@ -1446,47 +1446,12 @@ async def _get_cached_group_title(client: Any, chat_id: int) -> str:
 
 
 _MUSIC_CARD_ATTR_MODE: Optional[str] = None
-_RICH_ALLOWS_REPLY_MARKUP: Optional[bool] = None
 
 
 def _ordered_music_attr_modes() -> List[str]:
     if _MUSIC_CARD_ATTR_MODE == "v2":
         return ["v2", "v1"]
     return ["v1", "v2"]
-
-
-def _split_external_full_width_rows(
-    button_rows: Sequence[Sequence[Dict[str, Any]]],
-) -> Tuple[List[List[Dict[str, Any]]], List[List[Dict[str, Any]]]]:
-    """Separate single-button `startgroup=true` URL rows so Telegram renders them edge-to-edge via `reply_markup`."""
-    embedded: List[List[Dict[str, Any]]] = []
-    external: List[List[Dict[str, Any]]] = []
-    for row in button_rows or []:
-        if not row:
-            continue
-        if (
-            len(row) == 1
-            and isinstance(row[0], dict)
-            and "startgroup=" in str(row[0].get("url") or "").lower()
-        ):
-            external.append(list(row))
-        else:
-            embedded.append(list(row))
-    return embedded, external
-
-
-def _is_reply_markup_conflict_error(err_low: str) -> bool:
-    return any(
-        tok in err_low
-        for tok in (
-            "reply_markup",
-            "cannot be combined",
-            "can't be combined",
-            "can't be used with",
-            "cannot be used with",
-            "conflict",
-        )
-    )
 
 
 def _build_music_card_rich_html(
@@ -1602,7 +1567,7 @@ class _RichMessageProxy:
 
     async def _push_edit(self) -> bool:
         """Edit the Rich HTML card in-place with serialization, v1/v2 retry, and zero permanent latch on transient errors."""
-        global _MUSIC_CARD_ATTR_MODE, _RICH_ALLOWS_REPLY_MARKUP
+        global _MUSIC_CARD_ATTR_MODE
         if self._message_dead:
             return False
 
@@ -1611,102 +1576,82 @@ class _RichMessageProxy:
                 return False
 
             use_photo = bool(self._has_photo and (self._photo_file_id or self._photo_url or self._photo_bytes))
-            embedded_rows, external_rows = _split_external_full_width_rows(self._button_rows)
-            ext_modes = [True, False] if (external_rows and _RICH_ALLOWS_REPLY_MARKUP is not False) else [False]
             last_err = ""
 
-            for use_ext_markup in ext_modes:
-                active_embedded = embedded_rows if use_ext_markup else self._button_rows
-                active_external = external_rows if use_ext_markup else []
-                rm_conflict = False
+            for attr_mode in _ordered_music_attr_modes():
+                rich_html = _build_music_card_rich_html(
+                    self._heading,
+                    self._table_rows,
+                    self._button_rows,
+                    group_name=self._group_name,
+                    extra_html=self._extra_html,
+                    has_photo=use_photo,
+                    heading_level=self._heading_level,
+                    attr_mode=attr_mode,
+                )
+                rich_msg: Dict[str, Any] = {"html": rich_html}
+                ok = False
+                data: Dict[str, Any] = {}
 
-                for attr_mode in _ordered_music_attr_modes():
-                    rich_html = _build_music_card_rich_html(
-                        self._heading,
-                        self._table_rows,
-                        active_embedded,
-                        group_name=self._group_name,
-                        extra_html=self._extra_html,
-                        has_photo=use_photo,
-                        heading_level=self._heading_level,
-                        attr_mode=attr_mode,
-                    )
-                    rich_msg: Dict[str, Any] = {"html": rich_html}
-                    ok = False
-                    data: Dict[str, Any] = {}
-
-                    if use_photo and not self._photo_file_id and not self._photo_url and self._photo_bytes:
-                        rich_msg["media"] = [
-                            {"id": "np_thumb", "media": {"type": "photo", "media": "attach://np_thumb"}}
-                        ]
-                        form_data: Dict[str, Any] = {
+                if use_photo and not self._photo_file_id and not self._photo_url and self._photo_bytes:
+                    rich_msg["media"] = [
+                        {"id": "np_thumb", "media": {"type": "photo", "media": "attach://np_thumb"}}
+                    ]
+                    ok, data = await _bot_api_post_multipart(
+                        "editMessageText",
+                        {
                             "chat_id": str(self.chat.id),
                             "message_id": str(self.id),
                             "rich_message": json.dumps(rich_msg),
-                        }
-                        if active_external:
-                            form_data["reply_markup"] = json.dumps({"inline_keyboard": active_external})
-                        ok, data = await _bot_api_post_multipart(
-                            "editMessageText",
-                            form_data,
-                            {"np_thumb": (self._photo_name, self._photo_bytes, self._photo_mime)},
-                        )
-                    else:
-                        if use_photo:
-                            media_ref = self._photo_file_id or self._photo_url
-                            rich_msg["media"] = [
-                                {"id": "np_thumb", "media": {"type": "photo", "media": media_ref}}
-                            ]
-                        req_payload: Dict[str, Any] = {
+                        },
+                        {"np_thumb": (self._photo_name, self._photo_bytes, self._photo_mime)},
+                    )
+                else:
+                    if use_photo:
+                        media_ref = self._photo_file_id or self._photo_url
+                        rich_msg["media"] = [
+                            {"id": "np_thumb", "media": {"type": "photo", "media": media_ref}}
+                        ]
+                    ok, data = await _bot_api_post(
+                        "editMessageText",
+                        {
                             "chat_id": self.chat.id,
                             "message_id": self.id,
                             "rich_message": rich_msg,
-                        }
-                        if active_external:
-                            req_payload["reply_markup"] = {"inline_keyboard": active_external}
-                        ok, data = await _bot_api_post("editMessageText", req_payload)
+                        },
+                    )
 
-                    err_desc = str(data.get("description") or data)
-                    err_low = err_desc.lower()
-                    if ok or ("not modified" in err_low):
-                        _MUSIC_CARD_ATTR_MODE = attr_mode
-                        if use_ext_markup:
-                            _RICH_ALLOWS_REPLY_MARKUP = True
-                        self._last_edit_ok = True
-                        if ok and use_photo and not self._photo_file_id:
-                            found_id = _extract_photo_file_id_from_result(data.get("result"))
-                            if found_id:
-                                self._photo_file_id = found_id
-                                self._photo_bytes = None
-                        return True
+                err_desc = str(data.get("description") or data)
+                err_low = err_desc.lower()
+                if ok or ("not modified" in err_low):
+                    _MUSIC_CARD_ATTR_MODE = attr_mode
+                    self._last_edit_ok = True
+                    if ok and use_photo and not self._photo_file_id:
+                        found_id = _extract_photo_file_id_from_result(data.get("result"))
+                        if found_id:
+                            self._photo_file_id = found_id
+                            self._photo_bytes = None
+                    return True
 
-                    last_err = err_desc
-                    if use_ext_markup and _is_reply_markup_conflict_error(err_low):
-                        _RICH_ALLOWS_REPLY_MARKUP = False
-                        rm_conflict = True
-                        break
-                    # Permanently deleted or uneditable message -> stop polling
-                    if any(tok in err_low for tok in ("message to edit not found", "message can't be edited", "message_id_invalid")):
-                        self._message_dead = True
-                        self._last_edit_ok = False
-                        return False
+                last_err = err_desc
+                # Permanently deleted or uneditable message -> stop polling
+                if any(tok in err_low for tok in ("message to edit not found", "message can't be edited", "message_id_invalid")):
+                    self._message_dead = True
+                    self._last_edit_ok = False
+                    return False
 
-                    # Expired/invalid file_id -> drop it and fall back to URL or bytes cleanly
-                    if use_photo and self._photo_file_id and any(tok in err_low for tok in ("wrong file", "file_id", "failed to get")):
-                        self._photo_file_id = ""
-                        if not self._photo_url and not self._photo_bytes:
-                            use_photo = False
-                        continue
-
-                    # Transient rate limit / timeout -> never permanently latch editing off!
-                    if any(tok in err_low for tok in _TRANSIENT_ERR_MARKERS):
-                        LOGGER.debug("editMessageText Rich music card transient error (chat=%s msg=%s): %s", self.chat.id, self.id, err_desc)
-                        self._last_edit_ok = False
-                        return False
-
-                if rm_conflict:
+                # Expired/invalid file_id -> drop it and fall back to URL or bytes cleanly
+                if use_photo and self._photo_file_id and any(tok in err_low for tok in ("wrong file", "file_id", "failed to get")):
+                    self._photo_file_id = ""
+                    if not self._photo_url and not self._photo_bytes:
+                        use_photo = False
                     continue
-                break
+
+                # Transient rate limit / timeout -> never permanently latch editing off!
+                if any(tok in err_low for tok in _TRANSIENT_ERR_MARKERS):
+                    LOGGER.debug("editMessageText Rich music card transient error (chat=%s msg=%s): %s", self.chat.id, self.id, err_desc)
+                    self._last_edit_ok = False
+                    return False
 
             LOGGER.warning(
                 "editMessageText on Rich music card rejected (chat=%s msg=%s use_photo=%s): %s",
@@ -1781,7 +1726,7 @@ async def send_rich_music_card(
     STARTED STREAMING above thumbnail, bold group name below thumbnail, song details,
     and embedded RGB pill buttons. Hardened with HTML escaping, retry, and URL-to-multipart fallback.
     """
-    global _RICH_SUPPORTED, _MUSIC_CARD_ATTR_MODE, _RICH_ALLOWS_REPLY_MARKUP
+    global _RICH_SUPPORTED, _MUSIC_CARD_ATTR_MODE
     import os
 
     clean_caption = _escape_stray_html_chars(_strip_outer_blockquote(_normalize_bot_api_html(caption_html)))
@@ -1790,7 +1735,6 @@ async def send_rich_music_card(
     table_rows = list(parsed["table_rows"])
     extra_html = parsed["extra_html"]
     button_rows = _extract_markup_rows(reply_markup)
-    embedded_rows, external_rows = _split_external_full_width_rows(button_rows)
 
     resolved_group = str(group_name or "").strip()
     if not resolved_group and int(chat_id) < 0 and fallback_client is not None:
@@ -1801,13 +1745,7 @@ async def send_rich_music_card(
     is_local = bool(photo_str and not is_url and os.path.isfile(photo_str))
     has_photo = bool(is_url or is_local)
 
-    async def _send_mp(
-        p_bytes: bytes,
-        p_name: str,
-        p_mime: str,
-        html_body: str,
-        ext_rows: Optional[List[List[Dict[str, Any]]]] = None,
-    ) -> Tuple[bool, Dict[str, Any]]:
+    async def _send_mp(p_bytes: bytes, p_name: str, p_mime: str, html_body: str) -> Tuple[bool, Dict[str, Any]]:
         rich_msg_obj = {
             "html": html_body,
             "media": [{"id": "np_thumb", "media": {"type": "photo", "media": "attach://np_thumb"}}],
@@ -1816,8 +1754,6 @@ async def send_rich_music_card(
             "chat_id": str(int(chat_id)),
             "rich_message": json.dumps(rich_msg_obj),
         }
-        if ext_rows:
-            form_data["reply_markup"] = json.dumps({"inline_keyboard": ext_rows})
         if reply_to_message_id:
             form_data["reply_parameters"] = json.dumps({"message_id": int(reply_to_message_id)})
         return await _bot_api_post_multipart(
@@ -1844,139 +1780,100 @@ async def send_rich_music_card(
         final_has_photo = bool(has_photo and (photo_bytes_local is not None or is_url))
 
         for try_with_photo in ([True, False] if final_has_photo else [False]):
-            ext_modes = [True, False] if (external_rows and _RICH_ALLOWS_REPLY_MARKUP is not False) else [False]
-            for use_ext_markup in ext_modes:
-                active_embedded = embedded_rows if use_ext_markup else button_rows
-                active_external = external_rows if use_ext_markup else []
-                rm_conflict = False
-                for attr_mode in _ordered_music_attr_modes():
-                    rich_html = _build_music_card_rich_html(
-                        heading,
-                        table_rows,
-                        active_embedded,
-                        group_name=resolved_group,
-                        extra_html=extra_html,
-                        has_photo=try_with_photo,
-                        heading_level=heading_level,
-                        attr_mode=attr_mode,
-                    )
-                    if try_with_photo and photo_bytes_local is not None:
-                        ok, data = await _send_mp(
-                            photo_bytes_local,
-                            photo_name_local,
-                            photo_mime_local,
-                            rich_html,
-                            ext_rows=active_external,
-                        )
-                    else:
-                        rich_msg_obj: Dict[str, Any] = {"html": rich_html}
-                        if try_with_photo and is_url:
-                            rich_msg_obj["media"] = [{"id": "np_thumb", "media": {"type": "photo", "media": photo_str}}]
-                        payload: Dict[str, Any] = {
-                            "chat_id": int(chat_id),
-                            "rich_message": rich_msg_obj,
-                        }
-                        if active_external:
-                            payload["reply_markup"] = {"inline_keyboard": active_external}
-                        if reply_to_message_id:
-                            payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
-                        ok, data = await _bot_api_post("sendRichMessage", payload)
+            for attr_mode in _ordered_music_attr_modes():
+                rich_html = _build_music_card_rich_html(
+                    heading,
+                    table_rows,
+                    button_rows,
+                    group_name=resolved_group,
+                    extra_html=extra_html,
+                    has_photo=try_with_photo,
+                    heading_level=heading_level,
+                    attr_mode=attr_mode,
+                )
+                if try_with_photo and photo_bytes_local is not None:
+                    ok, data = await _send_mp(photo_bytes_local, photo_name_local, photo_mime_local, rich_html)
+                else:
+                    rich_msg_obj: Dict[str, Any] = {"html": rich_html}
+                    if try_with_photo and is_url:
+                        rich_msg_obj["media"] = [{"id": "np_thumb", "media": {"type": "photo", "media": photo_str}}]
+                    payload: Dict[str, Any] = {
+                        "chat_id": int(chat_id),
+                        "rich_message": rich_msg_obj,
+                    }
+                    if reply_to_message_id:
+                        payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
+                    ok, data = await _bot_api_post("sendRichMessage", payload)
 
-                    if not ok:
-                        err_desc = str(data.get("description") or data)
-                        err_low = err_desc.lower()
-                        if _is_permanent_peer_error(err_low):
-                            return None
-                        if "method not found" in err_low:
-                            _RICH_SUPPORTED = False
-                            break
-                        if use_ext_markup and _is_reply_markup_conflict_error(err_low):
-                            _RICH_ALLOWS_REPLY_MARKUP = False
-                            rm_conflict = True
-                            break
-                        if try_with_photo and is_url and photo_bytes_local is None and any(
-                            tok in err_low for tok in ("http url", "wrong file", "failed to get", "image_process")
-                        ):
-                            try:
-                                resp = await _get_http_client().get(photo_str)
-                                if resp.status_code == 200 and resp.content:
-                                    photo_bytes_local = resp.content
-                                    photo_name_local = "thumb.png"
-                                    photo_mime_local = resp.headers.get("content-type", "image/png").split(";")[0].strip() or "image/png"
-                                    ok, data = await _send_mp(
-                                        photo_bytes_local,
-                                        photo_name_local,
-                                        photo_mime_local,
-                                        rich_html,
-                                        ext_rows=active_external,
-                                    )
-                            except Exception as dl_exc:
-                                LOGGER.debug("External thumb download retry failed: %s", dl_exc)
-                        elif any(tok in err_low for tok in _TRANSIENT_ERR_MARKERS):
-                            await asyncio.sleep(0.45)
-                            if try_with_photo and photo_bytes_local is not None:
-                                ok, data = await _send_mp(
-                                    photo_bytes_local,
-                                    photo_name_local,
-                                    photo_mime_local,
-                                    rich_html,
-                                    ext_rows=active_external,
-                                )
-                            else:
-                                retry_payload: Dict[str, Any] = {"chat_id": int(chat_id), "rich_message": {"html": rich_html}}
-                                if try_with_photo and is_url:
-                                    retry_payload["rich_message"]["media"] = [{"id": "np_thumb", "media": {"type": "photo", "media": photo_str}}]
-                                if active_external:
-                                    retry_payload["reply_markup"] = {"inline_keyboard": active_external}
-                                if reply_to_message_id:
-                                    retry_payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
-                                ok, data = await _bot_api_post("sendRichMessage", retry_payload)
-
-                    if ok:
-                        _RICH_SUPPORTED = True
-                        _MUSIC_CARD_ATTR_MODE = attr_mode
-                        if use_ext_markup:
-                            _RICH_ALLOWS_REPLY_MARKUP = True
-                        result = data.get("result") or {}
-                        msg_id = int(result.get("message_id") or 0)
-                        if msg_id:
-                            if mystic is not None:
-                                try:
-                                    await mystic.delete()
-                                except Exception:
-                                    pass
-                            photo_file_id = _extract_photo_file_id_from_result(result) if try_with_photo else ""
-                            return _RichMessageProxy(
-                                chat_id=int(chat_id),
-                                message_id=msg_id,
-                                caption_html=clean_caption,
-                                heading=heading,
-                                table_rows=table_rows,
-                                button_rows=button_rows,
-                                extra_html=extra_html,
-                                group_name=resolved_group,
-                                has_photo=try_with_photo,
-                                photo_file_id=photo_file_id,
-                                photo_url=photo_str if (try_with_photo and is_url and photo_bytes_local is None) else "",
-                                photo_bytes=None if photo_file_id else (photo_bytes_local if try_with_photo else None),
-                                photo_name=photo_name_local,
-                                photo_mime=photo_mime_local,
-                                heading_level=heading_level,
-                            )
+                if not ok:
+                    err_desc = str(data.get("description") or data)
+                    err_low = err_desc.lower()
+                    if _is_permanent_peer_error(err_low):
+                        return None
+                    if "method not found" in err_low:
+                        _RICH_SUPPORTED = False
                         break
-                    LOGGER.warning(
-                        "sendRichMessage (music_card attr=%s photo=%s ext=%s) rejected (chat=%s): %s",
-                        attr_mode,
-                        try_with_photo,
-                        use_ext_markup,
-                        chat_id,
-                        str(data.get("description") or data),
-                    )
-                if _RICH_SUPPORTED is False:
+                    if try_with_photo and is_url and photo_bytes_local is None and any(
+                        tok in err_low for tok in ("http url", "wrong file", "failed to get", "image_process")
+                    ):
+                        try:
+                            resp = await _get_http_client().get(photo_str)
+                            if resp.status_code == 200 and resp.content:
+                                photo_bytes_local = resp.content
+                                photo_name_local = "thumb.png"
+                                photo_mime_local = resp.headers.get("content-type", "image/png").split(";")[0].strip() or "image/png"
+                                ok, data = await _send_mp(photo_bytes_local, photo_name_local, photo_mime_local, rich_html)
+                        except Exception as dl_exc:
+                            LOGGER.debug("External thumb download retry failed: %s", dl_exc)
+                    elif any(tok in err_low for tok in _TRANSIENT_ERR_MARKERS):
+                        await asyncio.sleep(0.45)
+                        if try_with_photo and photo_bytes_local is not None:
+                            ok, data = await _send_mp(photo_bytes_local, photo_name_local, photo_mime_local, rich_html)
+                        else:
+                            retry_payload: Dict[str, Any] = {"chat_id": int(chat_id), "rich_message": {"html": rich_html}}
+                            if try_with_photo and is_url:
+                                retry_payload["rich_message"]["media"] = [{"id": "np_thumb", "media": {"type": "photo", "media": photo_str}}]
+                            if reply_to_message_id:
+                                retry_payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
+                            ok, data = await _bot_api_post("sendRichMessage", retry_payload)
+
+                if ok:
+                    _RICH_SUPPORTED = True
+                    _MUSIC_CARD_ATTR_MODE = attr_mode
+                    result = data.get("result") or {}
+                    msg_id = int(result.get("message_id") or 0)
+                    if msg_id:
+                        if mystic is not None:
+                            try:
+                                await mystic.delete()
+                            except Exception:
+                                pass
+                        photo_file_id = _extract_photo_file_id_from_result(result) if try_with_photo else ""
+                        return _RichMessageProxy(
+                            chat_id=int(chat_id),
+                            message_id=msg_id,
+                            caption_html=clean_caption,
+                            heading=heading,
+                            table_rows=table_rows,
+                            button_rows=button_rows,
+                            extra_html=extra_html,
+                            group_name=resolved_group,
+                            has_photo=try_with_photo,
+                            photo_file_id=photo_file_id,
+                            photo_url=photo_str if (try_with_photo and is_url and photo_bytes_local is None) else "",
+                            photo_bytes=None if photo_file_id else (photo_bytes_local if try_with_photo else None),
+                            photo_name=photo_name_local,
+                            photo_mime=photo_mime_local,
+                            heading_level=heading_level,
+                        )
                     break
-                if rm_conflict:
-                    continue
-                break
+                LOGGER.warning(
+                    "sendRichMessage (music_card attr=%s photo=%s) rejected (chat=%s): %s",
+                    attr_mode,
+                    try_with_photo,
+                    chat_id,
+                    str(data.get("description") or data),
+                )
             if _RICH_SUPPORTED is False:
                 break
 
