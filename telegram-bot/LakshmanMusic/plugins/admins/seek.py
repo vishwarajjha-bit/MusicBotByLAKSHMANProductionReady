@@ -17,6 +17,7 @@ from LakshmanMusic.utils import AdminRightsCheck, seconds_to_min
 from LakshmanMusic.utils.database import music_on
 from LakshmanMusic.utils.group_controls import schedule_ephemeral_delete
 from LakshmanMusic.utils.inline import close_markup, stream_markup_timer
+from LakshmanMusic.utils.rich_ui import send_rich_receipt
 from pyrogram.types import InlineKeyboardMarkup
 from config import BANNED_USERS
 
@@ -28,23 +29,32 @@ from config import BANNED_USERS
 )
 @AdminRightsCheck
 async def seek_comm(cli, message: Message, _, chat_id):
+    reply_id = getattr(message, "id", None)
     if len(message.command) == 1:
-        sent = await message.reply_text(_["admin_20"])
+        sent = await send_rich_receipt(
+            message.chat.id, _["admin_20"], fallback_client=cli, reply_to_message_id=reply_id
+        )
         schedule_ephemeral_delete(sent)
         return
     query = message.text.split(None, 1)[1].strip()
     if not query.isnumeric():
-        sent = await message.reply_text(_["admin_21"])
+        sent = await send_rich_receipt(
+            message.chat.id, _["admin_21"], fallback_client=cli, reply_to_message_id=reply_id
+        )
         schedule_ephemeral_delete(sent)
         return
     playing = db.get(chat_id)
     if not playing:
-        sent = await message.reply_text(_["queue_2"])
+        sent = await send_rich_receipt(
+            message.chat.id, _["queue_2"], fallback_client=cli, reply_to_message_id=reply_id
+        )
         schedule_ephemeral_delete(sent)
         return
     duration_seconds = int(playing[0]["seconds"])
     if duration_seconds == 0:
-        sent = await message.reply_text(_["admin_22"])
+        sent = await send_rich_receipt(
+            message.chat.id, _["admin_22"], fallback_client=cli, reply_to_message_id=reply_id
+        )
         schedule_ephemeral_delete(sent)
         return
     file_path = playing[0]["file"]
@@ -58,19 +68,26 @@ async def seek_comm(cli, message: Message, _, chat_id):
             to_seek = duration_played - duration_to_skip
     else:
         if (duration_seconds - (duration_played + duration_to_skip)) <= 5:
-            sent = await message.reply_text(
-                text=_["admin_23"].format(seconds_to_min(duration_played), duration),
+            sent = await send_rich_receipt(
+                message.chat.id,
+                _["admin_23"].format(seconds_to_min(duration_played), duration),
                 reply_markup=close_markup(_),
+                fallback_client=cli,
+                reply_to_message_id=reply_id,
             )
             schedule_ephemeral_delete(sent)
             return
         to_seek = duration_played + duration_to_skip
-    mystic = await message.reply_text(_["admin_24"])
+    mystic = await send_rich_receipt(
+        message.chat.id, _["admin_24"], fallback_client=cli, reply_to_message_id=reply_id
+    )
     if "vid_" in file_path:
         n, file_path = await YouTube.video(playing[0]["vidid"], True)
         if n == 0:
             schedule_ephemeral_delete(mystic)
-            sent = await message.reply_text(_["admin_22"])
+            sent = await send_rich_receipt(
+                message.chat.id, _["admin_22"], fallback_client=cli, reply_to_message_id=reply_id
+            )
             schedule_ephemeral_delete(sent)
             return
     check = (playing[0]).get("speed_path")
@@ -89,7 +106,16 @@ async def seek_comm(cli, message: Message, _, chat_id):
             playing[0]["streamtype"],
         )
     except:
-        sent = await mystic.edit_text(_["admin_26"], reply_markup=close_markup(_))
+        if mystic is not None:
+            sent = await mystic.edit_text(_["admin_26"], reply_markup=close_markup(_))
+        else:
+            sent = await send_rich_receipt(
+                message.chat.id,
+                _["admin_26"],
+                reply_markup=close_markup(_),
+                fallback_client=cli,
+                reply_to_message_id=reply_id,
+            )
         schedule_ephemeral_delete(sent)
         return
     elapsed = min(2, int(round(asyncio.get_running_loop().time() - start_t)))
@@ -116,8 +142,18 @@ async def seek_comm(cli, message: Message, _, chat_id):
             )
         except Exception:
             pass
-    sent = await mystic.edit_text(
-        text=_["admin_25"].format(seconds_to_min(final_pos), message.from_user.mention),
-        reply_markup=close_markup(_),
-    )
+    receipt_text = _["admin_25"].format(seconds_to_min(final_pos), message.from_user.mention)
+    if mystic is not None:
+        sent = await mystic.edit_text(
+            text=receipt_text,
+            reply_markup=close_markup(_),
+        )
+    else:
+        sent = await send_rich_receipt(
+            message.chat.id,
+            receipt_text,
+            reply_markup=close_markup(_),
+            fallback_client=cli,
+            reply_to_message_id=reply_id,
+        )
     schedule_ephemeral_delete(sent)

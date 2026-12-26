@@ -32,8 +32,12 @@ class Lakshman(Client):
         )
 
     async def start(self):
-        from LakshmanMusic.utils.inline.buttons import install_styled_button_hooks
+        from LakshmanMusic.utils.inline.buttons import (
+            install_callback_alert_html_hook,
+            install_styled_button_hooks,
+        )
 
+        install_callback_alert_html_hook()
         install_styled_button_hooks()
         await super().start()
         self.id = self.me.id

@@ -1,5 +1,6 @@
 import asyncio
 import functools
+import html
 import inspect
 import logging
 import re
@@ -8,7 +9,7 @@ from typing import Any, Optional
 
 import httpx
 from pyrogram import Client
-from pyrogram.types import InlineKeyboardButton
+from pyrogram.types import CallbackQuery, InlineKeyboardButton
 
 import config
 
@@ -274,3 +275,62 @@ def install_styled_button_hooks() -> None:
 
     if hasattr(Client, "edit_message_reply_markup"):
         Client.edit_message_reply_markup = _wrap_client_edit_markup(Client.edit_message_reply_markup)
+
+
+_ALERT_BREAK_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+_ALERT_BLOCK_END_RE = re.compile(r"</(?:blockquote|p|div)>", re.IGNORECASE)
+_ALERT_TAG_RE = re.compile(r"<[^>]+>")
+_ALERT_MULTI_NL_RE = re.compile(r"\n{3,}")
+_ALERT_HTML_HOOKED = False
+_TELEGRAM_ALERT_MAX_LEN = 200
+
+
+def strip_callback_alert_html(text: str) -> str:
+    """Convert HTML-formatted text into clean plain text for Telegram alert popups."""
+    if not isinstance(text, str) or not text:
+        return text
+    cleaned = text.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned = _ALERT_BREAK_RE.sub("\n", cleaned)
+    cleaned = _ALERT_BLOCK_END_RE.sub("\n", cleaned)
+    cleaned = _ALERT_TAG_RE.sub("", cleaned)
+    cleaned = html.unescape(cleaned)
+    cleaned = "\n".join(line.rstrip() for line in cleaned.split("\n"))
+    cleaned = _ALERT_MULTI_NL_RE.sub("\n\n", cleaned).strip()
+    if len(cleaned) > _TELEGRAM_ALERT_MAX_LEN:
+        cleaned = cleaned[: _TELEGRAM_ALERT_MAX_LEN - 1].rstrip() + "…"
+    return cleaned
+
+
+def install_callback_alert_html_hook() -> None:
+    """Strip HTML tags from CallbackQuery.answer popups bot-wide without touching chat messages."""
+    global _ALERT_HTML_HOOKED
+    if _ALERT_HTML_HOOKED:
+        return
+    _ALERT_HTML_HOOKED = True
+
+    orig_cb_answer = getattr(CallbackQuery, "answer", None)
+    if orig_cb_answer is not None and not getattr(orig_cb_answer, "_lakshman_alert_html_patched", False):
+        @functools.wraps(orig_cb_answer)
+        async def _patched_cb_answer(self, *args, **kwargs):
+            if args and isinstance(args[0], str):
+                args = (strip_callback_alert_html(args[0]),) + args[1:]
+            elif isinstance(kwargs.get("text"), str):
+                kwargs["text"] = strip_callback_alert_html(kwargs["text"])
+            return await orig_cb_answer(self, *args, **kwargs)
+
+        _patched_cb_answer._lakshman_alert_html_patched = True  # type: ignore[attr-defined]
+        CallbackQuery.answer = _patched_cb_answer
+
+    orig_client_answer = getattr(Client, "answer_callback_query", None)
+    if orig_client_answer is not None and not getattr(orig_client_answer, "_lakshman_alert_html_patched", False):
+        @functools.wraps(orig_client_answer)
+        async def _patched_client_answer(self, *args, **kwargs):
+            if len(args) >= 2 and isinstance(args[1], str):
+                args = args[:1] + (strip_callback_alert_html(args[1]),) + args[2:]
+            elif isinstance(kwargs.get("text"), str):
+                kwargs["text"] = strip_callback_alert_html(kwargs["text"])
+            return await orig_client_answer(self, *args, **kwargs)
+
+        _patched_client_answer._lakshman_alert_html_patched = True  # type: ignore[attr-defined]
+        Client.answer_callback_query = _patched_client_answer
+

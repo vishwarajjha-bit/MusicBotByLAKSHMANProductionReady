@@ -193,24 +193,35 @@ def _activate_sleep_timer(
 )
 @AdminRightsCheck
 async def sleep_timer_command(cli, message: Message, _, chat_id):
+    from LakshmanMusic.utils.rich_ui import send_rich_receipt
+
+    reply_id = getattr(message, "id", None)
     playing = db.get(chat_id)
     if not playing and not await is_active_chat(chat_id):
-        return await message.reply_text(_["queue_2"])
+        return await send_rich_receipt(
+            message.chat.id, _["queue_2"], fallback_client=cli, reply_to_message_id=reply_id
+        )
 
     if len(message.command) < 2:
         has_active = sleep_timer_manager.get_status(chat_id) is not None
-        return await message.reply_text(
+        return await send_rich_receipt(
+            message.chat.id,
             _format_sleep_status(chat_id),
             reply_markup=_sleep_keyboard(chat_id, has_active),
+            fallback_client=cli,
+            reply_to_message_id=reply_id,
         )
 
     raw_arg = message.text.split(None, 1)[1].strip()
     parsed = parse_sleep_spec(raw_arg)
     if not parsed:
         has_active = sleep_timer_manager.get_status(chat_id) is not None
-        return await message.reply_text(
+        return await send_rich_receipt(
+            message.chat.id,
             f"❌ {small_caps('invalid sleep timer format.')}\n\n{_format_sleep_status(chat_id)}",
             reply_markup=_sleep_keyboard(chat_id, has_active),
+            fallback_client=cli,
+            reply_to_message_id=reply_id,
         )
 
     actor_mention = await resolve_display_mention(message.chat.id, message.from_user)
@@ -222,9 +233,12 @@ async def sleep_timer_command(cli, message: Message, _, chat_id):
         actor_mention,
     )
     has_active = sleep_timer_manager.get_status(chat_id) is not None
-    sent = await message.reply_text(
+    sent = await send_rich_receipt(
+        message.chat.id,
         text,
         reply_markup=_sleep_keyboard(chat_id, has_active),
+        fallback_client=cli,
+        reply_to_message_id=reply_id,
     )
     schedule_ephemeral_delete(sent)
 
@@ -268,9 +282,15 @@ async def sleep_timer_callback(client, query: CallbackQuery):
     has_active = sleep_timer_manager.get_status(chat_id) is not None
     await query.answer(small_caps("sleep timer updated!"))
     try:
-        await query.edit_message_text(
+        from LakshmanMusic.utils.rich_ui import edit_rich_receipt
+
+        await edit_rich_receipt(
+            group_chat_id,
+            query.message.id,
             text,
             reply_markup=_sleep_keyboard(chat_id, has_active),
+            fallback_client=client,
+            replace_if_needed=True,
         )
     except Exception:
         pass

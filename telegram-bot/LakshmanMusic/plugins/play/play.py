@@ -51,8 +51,50 @@ from config import BANNED_USERS, lyrical
 
 
 async def _edit_failed_fetch(mystic, _, chat_id, text=None):
+    err_text = text or _["play_3"]
     markup = InlineKeyboardMarkup(failed_fetch_markup(_, chat_id))
-    return await mystic.edit_text(text or _["play_3"], reply_markup=markup)
+    if mystic is not None:
+        try:
+            return await asyncio.wait_for(
+                mystic.edit_text(err_text, reply_markup=markup, disable_web_page_preview=True),
+                timeout=8.0,
+            )
+        except Exception:
+            try:
+                await mystic.delete()
+            except Exception:
+                pass
+    try:
+        return await app.send_message(
+            chat_id=chat_id,
+            text=err_text,
+            reply_markup=markup,
+            disable_web_page_preview=True,
+        )
+    except Exception:
+        return None
+
+
+async def _safe_edit_or_send(mystic, chat_id, text: str):
+    if mystic is not None:
+        try:
+            return await asyncio.wait_for(
+                mystic.edit_text(text, disable_web_page_preview=True),
+                timeout=8.0,
+            )
+        except Exception:
+            try:
+                await mystic.delete()
+            except Exception:
+                pass
+    try:
+        return await app.send_message(
+            chat_id=chat_id,
+            text=text,
+            disable_web_page_preview=True,
+        )
+    except Exception:
+        return None
 
 
 async def _edit_stream_error(mystic, _, chat_id, exc):
@@ -61,13 +103,15 @@ async def _edit_stream_error(mystic, _, chat_id, exc):
         err = str(exc)
         if err == _["play_14"] or err == _["play_3"] or "fetch" in err.lower():
             return await _edit_failed_fetch(mystic, _, chat_id, err)
-        return await mystic.edit_text(err)
+        return await _safe_edit_or_send(mystic, chat_id, err)
     if ex_type == "NoActiveGroupCall":
-        return await mystic.edit_text(_["call_8"])
+        return await _safe_edit_or_send(mystic, chat_id, _["call_8"])
     if ex_type == "NoAudioSourceFound":
-        return await mystic.edit_text(
+        return await _safe_edit_or_send(
+            mystic,
+            chat_id,
             "❌ <b>Tʜɪs ᴍᴇᴅɪᴀ ʜᴀs ɴᴏ ᴘʟᴀʏᴀʙʟᴇ ᴀᴜᴅɪᴏ ᴛʀᴀᴄᴋ.</b>\n"
-            "» <i>Sᴇɴᴅ ᴀ ᴠɪᴅᴇᴏ/ᴀᴜᴅɪᴏ ᴡɪᴛʜ sᴏᴜɴᴅ ᴀɴᴅ ᴛʀʏ ᴀɢᴀɪɴ.</i>"
+            "» <i>Sᴇɴᴅ ᴀ ᴠɪᴅᴇᴏ/ᴀᴜᴅɪᴏ ᴡɪᴛʜ sᴏᴜɴᴅ ᴀɴᴅ ᴛʀʏ ᴀɢᴀɪɴ.</i>",
         )
     # Never expose raw Python exception names (e.g. FileNotFoundError) in group chats
     return await _edit_failed_fetch(mystic, _, chat_id, _["play_14"])

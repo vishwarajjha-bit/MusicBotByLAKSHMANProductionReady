@@ -24,6 +24,7 @@ import os
 
 from LakshmanMusic import YouTube
 from LakshmanMusic.utils.inline import close_markup, speed_markup
+from LakshmanMusic.utils.rich_ui import edit_rich_receipt, send_rich_receipt
 
 
 async def _resolve_speed_source(item: dict) -> str | None:
@@ -61,19 +62,29 @@ checker = []
 )
 @AdminRightsCheck
 async def playback(cli, message: Message, _, chat_id):
+    reply_id = getattr(message, "id", None)
     playing = db.get(chat_id)
     if not playing:
-        return await message.reply_text(_["queue_2"])
+        return await send_rich_receipt(
+            message.chat.id, _["queue_2"], fallback_client=cli, reply_to_message_id=reply_id
+        )
     duration_seconds = int(playing[0]["seconds"])
     if duration_seconds == 0:
-        return await message.reply_text(_["admin_27"])
+        return await send_rich_receipt(
+            message.chat.id, _["admin_27"], fallback_client=cli, reply_to_message_id=reply_id
+        )
     file_path = await _resolve_speed_source(playing[0])
     if not file_path:
-        return await message.reply_text(_["admin_27"])
+        return await send_rich_receipt(
+            message.chat.id, _["admin_27"], fallback_client=cli, reply_to_message_id=reply_id
+        )
     upl = speed_markup(_, chat_id)
-    return await message.reply_text(
-        text=_["admin_28"].format(app.mention),
+    return await send_rich_receipt(
+        message.chat.id,
+        _["admin_28"].format(app.mention),
         reply_markup=upl,
+        fallback_client=cli,
+        reply_to_message_id=reply_id,
     )
 
 
@@ -127,9 +138,16 @@ async def del_back_playlist(client, CallbackQuery, _):
     actor_mention = await resolve_display_mention(
         CallbackQuery.message.chat.id, CallbackQuery.from_user
     )
-    mystic = await CallbackQuery.edit_message_text(
-        text=_["admin_32"].format(actor_mention),
+    cb_chat_id = CallbackQuery.message.chat.id
+    cb_msg_id = CallbackQuery.message.id
+    mystic = await edit_rich_receipt(
+        cb_chat_id,
+        cb_msg_id,
+        _["admin_32"].format(actor_mention),
+        fallback_client=client,
+        replace_if_needed=True,
     )
+    target_mid = getattr(mystic, "id", cb_msg_id)
     try:
         await Lakshman.speedup_stream(
             chat_id,
@@ -140,13 +158,24 @@ async def del_back_playlist(client, CallbackQuery, _):
     except Exception:
         if chat_id in checker:
             checker.remove(chat_id)
-        sent = await mystic.edit_text(_["admin_33"], reply_markup=close_markup(_))
+        sent = await edit_rich_receipt(
+            cb_chat_id,
+            target_mid,
+            _["admin_33"],
+            reply_markup=close_markup(_),
+            fallback_client=client,
+            replace_if_needed=True,
+        )
         schedule_ephemeral_delete(sent)
         return
     if chat_id in checker:
         checker.remove(chat_id)
-    sent = await mystic.edit_text(
-        text=_["admin_34"].format(speed_label, actor_mention),
+    sent = await edit_rich_receipt(
+        cb_chat_id,
+        target_mid,
+        _["admin_34"].format(speed_label, actor_mention),
         reply_markup=close_markup(_),
+        fallback_client=client,
+        replace_if_needed=True,
     )
     schedule_ephemeral_delete(sent)

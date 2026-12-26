@@ -1406,7 +1406,7 @@ async def race_download_media(
         if remaining == 0 and not task.done():
             task.cancel()
             try:
-                await task
+                await asyncio.wait_for(task, timeout=3.0)
             except BaseException:
                 pass
         raise
@@ -1426,7 +1426,7 @@ async def resolve_direct_stream_url(
     expected_duration_sec: int = 0,
     expected_title: Optional[str] = None,
 ) -> Optional[str]:
-    """Resolve a direct playable stream URL from the single configured `API_URL`."""
+    """Resolve a direct playable stream URL from the single configured `API_URL` with a hard deadline."""
     api_url = get_api_url()
     if not api_url:
         return None
@@ -1436,11 +1436,18 @@ async def resolve_direct_stream_url(
     candidates = _build_api_candidates(
         api_url, query_or_id or link, dl_type, api_key, yt_url=link
     )
-    req_timeout = httpx.Timeout(timeout_sec, connect=2.5, read=timeout_sec)
+    total_deadline_sec = max(4.0, float(timeout_sec) + 2.0)
+    deadline_at = time.monotonic() + total_deadline_sec
 
     for idx in range(min(2, len(candidates))):
+        remaining = deadline_at - time.monotonic()
+        if remaining <= 0.5:
+            break
         cand_key = api_key
         for attempt in range(2 if _get_api_key_pool_size() > 1 else 1):
+            remaining = deadline_at - time.monotonic()
+            if remaining <= 0.5:
+                break
             if attempt > 0:
                 next_key = get_api_key()
                 if not next_key or next_key == cand_key:
@@ -1454,41 +1461,54 @@ async def resolve_direct_stream_url(
             if idx >= len(cand_list):
                 break
             ep, params = cand_list[idx]
+            per_req_sec = max(1.5, min(float(timeout_sec), remaining))
+            req_timeout = httpx.Timeout(per_req_sec, connect=min(2.5, per_req_sec), read=per_req_sec)
             hit_429 = False
-            try:
+
+            async def _probe_once() -> Tuple[Optional[str], bool]:
                 stream_kwargs: Dict[str, Any] = {"timeout": req_timeout}
                 if params:
                     stream_kwargs["params"] = params
                 async with client.stream("GET", ep, **stream_kwargs) as resp:
                     if _handle_rate_limit_response(cand_key, resp):
-                        hit_429 = True
-                    elif resp.status_code not in (200, 206):
-                        break
-                    else:
-                        headers = resp.headers or {}
-                        ctype = str(headers.get("content-type") or "").lower()
-                        cdisp = str(headers.get("content-disposition") or "")
-                        resp_url = str(getattr(resp, "url", "") or ep)
-                        if "application/json" in ctype or "text/plain" in ctype:
-                            raw = await resp.aread()
-                            payload = json.loads(raw.decode("utf-8", "ignore"))
-                            ok_meta, _ = _response_matches_expected(
-                                resp_url=resp_url,
-                                content_disposition=cdisp,
-                                json_payload=payload if isinstance(payload, dict) else None,
-                                expected_vidid=expected_vidid,
-                                expected_duration_sec=expected_duration_sec,
-                                expected_title=expected_title,
-                            )
-                            if not ok_meta:
-                                break
-                            resolved = _extract_media_url(payload, base_url=resp_url, dl_type=dl_type)
-                            if resolved:
-                                return _attach_api_key_if_same_origin(resolved, resp_url, cand_key)
-                        elif "text/html" not in ctype:
-                            if dl_type == "video" and _is_audio_only_response(ctype, cdisp, resp_url):
-                                break
-                            return resp_url
+                        return None, True
+                    if resp.status_code not in (200, 206):
+                        return None, False
+                    headers = resp.headers or {}
+                    ctype = str(headers.get("content-type") or "").lower()
+                    cdisp = str(headers.get("content-disposition") or "")
+                    resp_url = str(getattr(resp, "url", "") or ep)
+                    if "application/json" in ctype or "text/plain" in ctype:
+                        raw = await resp.aread()
+                        payload = json.loads(raw.decode("utf-8", "ignore"))
+                        ok_meta, _ = _response_matches_expected(
+                            resp_url=resp_url,
+                            content_disposition=cdisp,
+                            json_payload=payload if isinstance(payload, dict) else None,
+                            expected_vidid=expected_vidid,
+                            expected_duration_sec=expected_duration_sec,
+                            expected_title=expected_title,
+                        )
+                        if not ok_meta:
+                            return None, False
+                        resolved = _extract_media_url(payload, base_url=resp_url, dl_type=dl_type)
+                        if resolved:
+                            return _attach_api_key_if_same_origin(resolved, resp_url, cand_key), False
+                    elif "text/html" not in ctype:
+                        if dl_type == "video" and _is_audio_only_response(ctype, cdisp, resp_url):
+                            return None, False
+                        return resp_url, False
+                    return None, False
+
+            try:
+                found_url, hit_429 = await asyncio.wait_for(
+                    _probe_once(),
+                    timeout=max(0.5, min(per_req_sec + 0.5, remaining)),
+                )
+                if found_url:
+                    return found_url
+            except asyncio.CancelledError:
+                raise
             except Exception:
                 break
             if not hit_429:

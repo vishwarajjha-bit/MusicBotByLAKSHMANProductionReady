@@ -1897,3 +1897,355 @@ async def send_rich_music_card(
 
     return None
 
+
+def parse_receipt_html(text_html: str) -> Tuple[str, str]:
+    """Split a status/receipt HTML message into (heading_html, body_html) with outer blockquote stripped."""
+    cleaned = _escape_stray_html_chars(_strip_outer_blockquote(_normalize_bot_api_html(text_html)))
+    cleaned = re.sub(r"<br\s*/?>", "\n", cleaned, flags=re.IGNORECASE)
+    lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+    if not lines:
+        return "", ""
+    heading = lines[0]
+    body = "\n".join(lines[1:]) if len(lines) > 1 else ""
+    return heading, body
+
+
+def _build_receipt_rich_html(
+    text_html: str,
+    button_rows: Sequence[Sequence[Dict[str, Any]]],
+    *,
+    align: str = "center",
+    attr_mode: str = "v1",
+) -> str:
+    """Build a compact Bot API 10.1–10.4 Rich HTML receipt card with buttons embedded inside the bubble."""
+    heading, body = parse_receipt_html(text_html)
+    quote_lines: List[str] = []
+    if heading:
+        quote_lines.append(heading)
+    if body:
+        quote_lines.append(body.replace("\n", "<br>"))
+    parts: List[str] = []
+    if quote_lines:
+        parts.append(f"<blockquote>{'<br>'.join(quote_lines)}</blockquote>")
+    for row in button_rows:
+        if row:
+            inner = "".join(_rich_button_to_html(b, attr_mode=attr_mode) for b in row)
+            parts.append(f'<tg-button-row align="{html.escape(align)}">{inner}</tg-button-row>')
+    return "\n".join(parts)
+
+
+class _RichReceiptProxy:
+    """Message-compatible proxy for a sent Rich HTML receipt card (supports edit_text, edit_reply_markup, delete)."""
+
+    def __init__(
+        self,
+        *,
+        chat_id: int,
+        message_id: int,
+        text_html: str,
+        button_rows: List[List[Dict[str, Any]]],
+        align: str = "center",
+    ) -> None:
+        self.id = int(message_id)
+        self.message_id = int(message_id)
+        self.chat = _RichChat(chat_id)
+        self.text: Optional[_RichCaptionStr] = _RichCaptionStr(_strip_outer_blockquote(text_html))
+        self.caption: Optional[_RichCaptionStr] = None
+        self.is_rich_receipt = True
+        self.is_rich_card = False
+        self._text_html = str(text_html or "")
+        self._button_rows = list(button_rows)
+        self._align = align
+
+    async def edit_text(
+        self,
+        text: str,
+        reply_markup: Any = None,
+        **kwargs: Any,
+    ) -> "_RichReceiptProxy":
+        new_rows = self._button_rows if reply_markup is None else _extract_markup_rows(reply_markup)
+        updated = await edit_rich_receipt(
+            self.chat.id,
+            self.id,
+            text,
+            reply_markup=new_rows,
+            align=self._align,
+            replace_if_needed=False,
+        )
+        if updated is not None:
+            self._text_html = str(text or "")
+            self._button_rows = list(new_rows)
+            self.text = _RichCaptionStr(_strip_outer_blockquote(text))
+            return updated if isinstance(updated, _RichReceiptProxy) else self
+        return self
+
+    async def edit_reply_markup(
+        self,
+        reply_markup: Any = None,
+        **kwargs: Any,
+    ) -> "_RichReceiptProxy":
+        new_rows = _extract_markup_rows(reply_markup)
+        updated = await edit_rich_receipt(
+            self.chat.id,
+            self.id,
+            self._text_html,
+            reply_markup=new_rows,
+            align=self._align,
+            replace_if_needed=False,
+        )
+        if updated is not None:
+            self._button_rows = list(new_rows)
+        return self
+
+    async def delete(self) -> bool:
+        ok, _ = await _bot_api_post(
+            "deleteMessage",
+            {"chat_id": self.chat.id, "message_id": self.id},
+        )
+        return ok
+
+
+async def send_rich_receipt(
+    chat_id: int,
+    text_html: str,
+    reply_markup: Any = None,
+    *,
+    fallback_client: Any = None,
+    reply_to_message_id: Optional[int] = None,
+    align: str = "center",
+    disable_web_page_preview: bool = True,
+) -> Any:
+    """Send a compact action receipt (Skipped/Paused/Resumed/Seeked/Stopped/Loop/Shuffle/Speed/Sleep/Voteskip)
+    as a true Bot API 10.1+ Rich HTML message with inline buttons embedded inside the bubble.
+    """
+    global _RICH_SUPPORTED, _MUSIC_CARD_ATTR_MODE
+
+    button_rows = _extract_markup_rows(reply_markup)
+
+    if _RICH_SUPPORTED is not False:
+        for attr_mode in _ordered_music_attr_modes():
+            rich_html = _build_receipt_rich_html(
+                text_html,
+                button_rows,
+                align=align,
+                attr_mode=attr_mode,
+            )
+            payload: Dict[str, Any] = {
+                "chat_id": int(chat_id),
+                "rich_message": {"html": rich_html},
+            }
+            if reply_to_message_id:
+                payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
+            ok, data = await _bot_api_post("sendRichMessage", payload)
+            if not ok:
+                err_desc = str(data.get("description") or data)
+                err_low = err_desc.lower()
+                if _is_permanent_peer_error(err_low):
+                    return None
+                if "method not found" in err_low:
+                    _RICH_SUPPORTED = False
+                    break
+                if any(tok in err_low for tok in _TRANSIENT_ERR_MARKERS):
+                    await asyncio.sleep(0.35)
+                    ok, data = await _bot_api_post("sendRichMessage", payload)
+            if ok:
+                _RICH_SUPPORTED = True
+                _MUSIC_CARD_ATTR_MODE = attr_mode
+                result = data.get("result") or {}
+                msg_id = int(result.get("message_id") or 0)
+                if msg_id:
+                    return _RichReceiptProxy(
+                        chat_id=int(chat_id),
+                        message_id=msg_id,
+                        text_html=text_html,
+                        button_rows=button_rows,
+                        align=align,
+                    )
+            else:
+                LOGGER.warning(
+                    "sendRichMessage (receipt attr=%s) rejected (chat=%s): %s",
+                    attr_mode,
+                    chat_id,
+                    str(data.get("description") or data),
+                )
+
+    if _RICH_SUPPORTED is False:
+        clean_html = _normalize_bot_api_html(str(text_html or ""))
+        if fallback_client is not None:
+            try:
+                markup_obj = (
+                    reply_markup
+                    if hasattr(reply_markup, "inline_keyboard")
+                    else (
+                        InlineKeyboardMarkup([[button_dict_to_pyrogram(b) for b in r] for r in button_rows])
+                        if button_rows
+                        else None
+                    )
+                )
+                return await fallback_client.send_message(
+                    chat_id=int(chat_id),
+                    text=clean_html,
+                    reply_markup=markup_obj,
+                    reply_to_message_id=reply_to_message_id,
+                    disable_web_page_preview=disable_web_page_preview,
+                )
+            except Exception as exc:
+                LOGGER.debug("Receipt Pyrogram fallback failed: %s", exc)
+        text_payload: Dict[str, Any] = {
+            "chat_id": int(chat_id),
+            "text": clean_html,
+            "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": bool(disable_web_page_preview)},
+        }
+        if button_rows:
+            text_payload["reply_markup"] = {"inline_keyboard": button_rows}
+        if reply_to_message_id:
+            text_payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
+        ok, data = await _bot_api_post("sendMessage", text_payload)
+        if ok:
+            res = data.get("result") or {}
+            mid = int(res.get("message_id") or 0)
+            if mid:
+                return _RichReceiptProxy(
+                    chat_id=int(chat_id),
+                    message_id=mid,
+                    text_html=clean_html,
+                    button_rows=button_rows,
+                    align=align,
+                )
+    return None
+
+
+async def edit_rich_receipt(
+    chat_id: int,
+    message_id: int,
+    text_html: str,
+    reply_markup: Any = None,
+    *,
+    fallback_client: Any = None,
+    align: str = "center",
+    replace_if_needed: bool = False,
+    disable_web_page_preview: bool = True,
+) -> Any:
+    """Edit a message in-place into a Rich HTML receipt card with buttons embedded inside the bubble.
+    If `replace_if_needed=True` and the original message cannot be edited into a Rich text card,
+    sends a fresh Rich receipt and deletes the old message.
+    """
+    global _RICH_SUPPORTED, _MUSIC_CARD_ATTR_MODE
+
+    button_rows = _extract_markup_rows(reply_markup)
+    last_err_low = ""
+
+    if _RICH_SUPPORTED is not False:
+        for attr_mode in _ordered_music_attr_modes():
+            rich_html = _build_receipt_rich_html(
+                text_html,
+                button_rows,
+                align=align,
+                attr_mode=attr_mode,
+            )
+            ok, data = await _bot_api_post(
+                "editMessageText",
+                {
+                    "chat_id": int(chat_id),
+                    "message_id": int(message_id),
+                    "rich_message": {"html": rich_html},
+                },
+            )
+            err_desc = str(data.get("description") or data)
+            err_low = err_desc.lower()
+            if not ok and any(tok in err_low for tok in _TRANSIENT_ERR_MARKERS):
+                await asyncio.sleep(0.35)
+                ok, data = await _bot_api_post(
+                    "editMessageText",
+                    {
+                        "chat_id": int(chat_id),
+                        "message_id": int(message_id),
+                        "rich_message": {"html": rich_html},
+                    },
+                )
+                err_desc = str(data.get("description") or data)
+                err_low = err_desc.lower()
+            if ok or ("not modified" in err_low):
+                _RICH_SUPPORTED = True
+                _MUSIC_CARD_ATTR_MODE = attr_mode
+                return _RichReceiptProxy(
+                    chat_id=int(chat_id),
+                    message_id=int(message_id),
+                    text_html=text_html,
+                    button_rows=button_rows,
+                    align=align,
+                )
+            last_err_low = err_low
+            LOGGER.warning(
+                "editMessageText (receipt attr=%s) rejected (chat=%s msg=%s): %s",
+                attr_mode,
+                chat_id,
+                message_id,
+                err_desc,
+            )
+            if "method not found" in err_low:
+                _RICH_SUPPORTED = False
+                break
+            if any(
+                tok in err_low
+                for tok in (
+                    "there is no text in the message to edit",
+                    "no text in the message",
+                    "message to edit not found",
+                    "message can't be edited",
+                )
+            ):
+                break
+
+    if replace_if_needed and _RICH_SUPPORTED is not False:
+        sent = await send_rich_receipt(
+            chat_id,
+            text_html,
+            reply_markup=button_rows,
+            fallback_client=fallback_client,
+            align=align,
+            disable_web_page_preview=disable_web_page_preview,
+        )
+        if sent is not None:
+            try:
+                await _bot_api_post(
+                    "deleteMessage",
+                    {"chat_id": int(chat_id), "message_id": int(message_id)},
+                )
+            except Exception:
+                pass
+            return sent
+
+    if _RICH_SUPPORTED is False:
+        clean_html = _normalize_bot_api_html(str(text_html or ""))
+        payload: Dict[str, Any] = {
+            "chat_id": int(chat_id),
+            "message_id": int(message_id),
+            "text": clean_html,
+            "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": bool(disable_web_page_preview)},
+        }
+        if button_rows:
+            payload["reply_markup"] = {"inline_keyboard": button_rows}
+        ok, data = await _bot_api_post("editMessageText", payload)
+        if ok or ("not modified" in str(data.get("description") or "").lower()):
+            return _RichReceiptProxy(
+                chat_id=int(chat_id),
+                message_id=int(message_id),
+                text_html=clean_html,
+                button_rows=button_rows,
+                align=align,
+            )
+        if replace_if_needed and "no text" in last_err_low:
+            return await send_rich_receipt(
+                chat_id,
+                clean_html,
+                reply_markup=button_rows,
+                fallback_client=fallback_client,
+                align=align,
+                disable_web_page_preview=disable_web_page_preview,
+            )
+    return None
+
+

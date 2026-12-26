@@ -21,6 +21,7 @@ from LakshmanMusic.utils.decorators import AdminRightsCheck
 from LakshmanMusic.utils.group_controls import schedule_ephemeral_delete
 from LakshmanMusic.utils.inline import close_markup, stream_markup
 from LakshmanMusic.utils.owner_links import get_safe_support_url
+from LakshmanMusic.utils.rich_ui import send_rich_receipt
 from LakshmanMusic.utils.stream.autoclear import auto_clean
 from LakshmanMusic.utils.thumbnails import get_thumb
 from config import BANNED_USERS
@@ -116,10 +117,13 @@ async def _skip_locked(cli, message: Message, _, chat_id):
     if not (await is_mplay_enabled_for_stream(chat_id, message.chat.id))[0]:
         await Lakshman.stop_stream_force(chat_id)
         return
+    reply_id = getattr(message, "id", None)
     if not len(message.command) < 2:
         loop = await get_loop(chat_id)
         if loop != 0:
-            sent = await message.reply_text(_["admin_8"])
+            sent = await send_rich_receipt(
+                message.chat.id, _["admin_8"], fallback_client=cli, reply_to_message_id=reply_id
+            )
             schedule_ephemeral_delete(sent)
             return
         state = message.text.split(None, 1)[1].strip()
@@ -136,19 +140,24 @@ async def _skip_locked(cli, message: Message, _, chat_id):
                             try:
                                 popped = check.pop(0)
                             except:
-                                sent = await message.reply_text(_["admin_12"])
+                                sent = await send_rich_receipt(
+                                    message.chat.id, _["admin_12"], fallback_client=cli, reply_to_message_id=reply_id
+                                )
                                 schedule_ephemeral_delete(sent)
                                 return
                             if popped:
                                 await auto_clean(popped)
                             if not check:
                                 try:
-                                    sent = await message.reply_text(
-                                        text=_["admin_6"].format(
+                                    sent = await send_rich_receipt(
+                                        message.chat.id,
+                                        _["admin_6"].format(
                                             message.from_user.mention,
                                             message.chat.title,
                                         ),
                                         reply_markup=close_markup(_),
+                                        fallback_client=cli,
+                                        reply_to_message_id=reply_id,
                                     )
                                     schedule_ephemeral_delete(sent)
                                     await Lakshman.stop_stream(chat_id)
@@ -156,19 +165,27 @@ async def _skip_locked(cli, message: Message, _, chat_id):
                                     return
                                 break
                     else:
-                        sent = await message.reply_text(_["admin_11"].format(count))
+                        sent = await send_rich_receipt(
+                            message.chat.id, _["admin_11"].format(count), fallback_client=cli, reply_to_message_id=reply_id
+                        )
                         schedule_ephemeral_delete(sent)
                         return
                 else:
-                    sent = await message.reply_text(_["admin_10"])
+                    sent = await send_rich_receipt(
+                        message.chat.id, _["admin_10"], fallback_client=cli, reply_to_message_id=reply_id
+                    )
                     schedule_ephemeral_delete(sent)
                     return
             else:
-                sent = await message.reply_text(_["queue_2"])
+                sent = await send_rich_receipt(
+                    message.chat.id, _["queue_2"], fallback_client=cli, reply_to_message_id=reply_id
+                )
                 schedule_ephemeral_delete(sent)
                 return
         else:
-            sent = await message.reply_text(_["admin_9"])
+            sent = await send_rich_receipt(
+                message.chat.id, _["admin_9"], fallback_client=cli, reply_to_message_id=reply_id
+            )
             schedule_ephemeral_delete(sent)
             return
     else:
@@ -185,11 +202,14 @@ async def _skip_locked(cli, message: Message, _, chat_id):
                 if await resolve_or_consume_autoplay(chat_id, popped, message.chat.id):
                     check = db.get(chat_id)
             if not check:
-                sent = await message.reply_text(
-                    text=_["admin_6"].format(
+                sent = await send_rich_receipt(
+                    message.chat.id,
+                    _["admin_6"].format(
                         message.from_user.mention, message.chat.title
                     ),
                     reply_markup=close_markup(_),
+                    fallback_client=cli,
+                    reply_to_message_id=reply_id,
                 )
                 schedule_ephemeral_delete(sent)
                 try:
@@ -200,11 +220,14 @@ async def _skip_locked(cli, message: Message, _, chat_id):
                     return
         except:
             try:
-                sent = await message.reply_text(
-                    text=_["admin_6"].format(
+                sent = await send_rich_receipt(
+                    message.chat.id,
+                    _["admin_6"].format(
                         message.from_user.mention, message.chat.title
                     ),
                     reply_markup=close_markup(_),
+                    fallback_client=cli,
+                    reply_to_message_id=reply_id,
                 )
                 schedule_ephemeral_delete(sent)
                 await Lakshman.stop_stream(chat_id)
@@ -228,7 +251,9 @@ async def _skip_locked(cli, message: Message, _, chat_id):
     if "live_" in queued:
         n, link = await YouTube.video(videoid, True)
         if n == 0:
-            return await message.reply_text(_["admin_7"].format(title))
+            return await send_rich_receipt(
+                message.chat.id, _["admin_7"].format(title), fallback_client=cli, reply_to_message_id=reply_id
+            )
         try:
             image = await YouTube.thumbnail(videoid, True)
         except:
@@ -236,7 +261,9 @@ async def _skip_locked(cli, message: Message, _, chat_id):
         try:
             await Lakshman.skip_stream(chat_id, link, video=status, image=image)
         except:
-            return await message.reply_text(_["call_6"])
+            return await send_rich_receipt(
+                message.chat.id, _["call_6"], fallback_client=cli, reply_to_message_id=reply_id
+            )
         button = stream_markup(_, chat_id)
         await delete_old_message(chat_id)
         cap = _["stream_1"].format(
@@ -335,7 +362,9 @@ async def _skip_locked(cli, message: Message, _, chat_id):
         try:
             await Lakshman.skip_stream(chat_id, videoid, video=status)
         except:
-            return await message.reply_text(_["call_6"])
+            return await send_rich_receipt(
+                message.chat.id, _["call_6"], fallback_client=cli, reply_to_message_id=reply_id
+            )
         button = stream_markup(_, chat_id)
         await delete_old_message(chat_id)
         run = await _reply_photo_or_text(
@@ -357,7 +386,9 @@ async def _skip_locked(cli, message: Message, _, chat_id):
         try:
             await Lakshman.skip_stream(chat_id, queued, video=status, image=image)
         except:
-            return await message.reply_text(_["call_6"])
+            return await send_rich_receipt(
+                message.chat.id, _["call_6"], fallback_client=cli, reply_to_message_id=reply_id
+            )
         if videoid == "telegram":
             button = stream_markup(_, chat_id)
             await delete_old_message(chat_id)

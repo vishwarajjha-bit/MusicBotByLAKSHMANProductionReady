@@ -17,6 +17,7 @@ from LakshmanMusic.utils.database import add_active_chat, is_music_playing, musi
 from LakshmanMusic.utils.decorators import AdminRightsCheck
 from LakshmanMusic.utils.group_controls import schedule_ephemeral_delete
 from LakshmanMusic.utils.inline import close_markup
+from LakshmanMusic.utils.rich_ui import send_rich_receipt
 from config import BANNED_USERS
 
 
@@ -24,14 +25,22 @@ from config import BANNED_USERS
 @AdminRightsCheck
 async def resume_com(cli, message: Message, _, chat_id):
     if await is_music_playing(chat_id):
-        sent = await message.reply_text(_["admin_3"])
+        sent = await send_rich_receipt(
+            message.chat.id,
+            _["admin_3"],
+            fallback_client=cli,
+            reply_to_message_id=getattr(message, "id", None),
+        )
         schedule_ephemeral_delete(sent)
         return
     await music_on(chat_id)
     await Lakshman.resume_stream(chat_id)
-    sent = await message.reply_text(
+    sent = await send_rich_receipt(
+        message.chat.id,
         _["admin_4"].format(message.from_user.mention),
         reply_markup=close_markup(_),
+        fallback_client=cli,
+        reply_to_message_id=getattr(message, "id", None),
     )
     schedule_ephemeral_delete(sent)
 
@@ -46,7 +55,12 @@ async def replay_com(cli, message: Message, _, chat_id):
     async with get_chat_stream_lock(chat_id):
         check = db.get(chat_id)
         if not check:
-            sent = await message.reply_text(_["queue_2"])
+            sent = await send_rich_receipt(
+                message.chat.id,
+                _["queue_2"],
+                fallback_client=cli,
+                reply_to_message_id=getattr(message, "id", None),
+            )
             schedule_ephemeral_delete(sent)
             return
         head = check[0]
@@ -76,7 +90,12 @@ async def replay_com(cli, message: Message, _, chat_id):
                 except Exception:
                     queued = None
         if not queued:
-            sent = await message.reply_text(_["call_6"])
+            sent = await send_rich_receipt(
+                message.chat.id,
+                _["call_6"],
+                fallback_client=cli,
+                reply_to_message_id=getattr(message, "id", None),
+            )
             schedule_ephemeral_delete(sent)
             return
         head["played"] = 0
@@ -89,13 +108,21 @@ async def replay_com(cli, message: Message, _, chat_id):
         try:
             await Lakshman.skip_stream(chat_id, queued, video=status)
         except Exception:
-            sent = await message.reply_text(_["call_6"])
+            sent = await send_rich_receipt(
+                message.chat.id,
+                _["call_6"],
+                fallback_client=cli,
+                reply_to_message_id=getattr(message, "id", None),
+            )
             schedule_ephemeral_delete(sent)
             return
         await add_active_chat(chat_id)
         await music_on(chat_id)
-        sent = await message.reply_text(
-            f"➻ sᴛʀᴇᴀᴍ ʀᴇ-ᴘʟᴀʏᴇᴅ 🎄\n│ \n└ʙʏ : {message.from_user.mention} 🥀",
+        sent = await send_rich_receipt(
+            message.chat.id,
+            f"<b>♻️ sᴛʀᴇᴀᴍ ʀᴇ-ᴘʟᴀʏᴇᴅ</b>\n└ <b>ʙʏ :</b> {message.from_user.mention}",
             reply_markup=close_markup(_),
+            fallback_client=cli,
+            reply_to_message_id=getattr(message, "id", None),
         )
         schedule_ephemeral_delete(sent)

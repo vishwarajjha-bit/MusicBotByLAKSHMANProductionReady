@@ -327,9 +327,14 @@ async def voteskip_command(client, message: Message):
     )
 
     if res.already_voted and not res.passed:
-        return await message.reply_text(
+        from LakshmanMusic.utils.rich_ui import send_rich_receipt
+
+        return await send_rich_receipt(
+            message.chat.id,
             tr(lang, "voteskip_already", voted=res.voted, needed=res.needed),
             reply_markup=_vote_markup(chat_id, res.voted, res.needed, lang),
+            fallback_client=app,
+            reply_to_message_id=getattr(message, "id", None),
         )
 
     if res.passed:
@@ -337,15 +342,28 @@ async def voteskip_command(client, message: Message):
             return
         _VOTESKIP_IN_FLIGHT.add(chat_id)
         try:
+            from LakshmanMusic.utils.rich_ui import send_rich_receipt
+
             summary = await _perform_community_skip(chat_id, message.chat.id)
-            await message.reply_text(summary, reply_markup=close_markup(get_string(lang)))
+            await send_rich_receipt(
+                message.chat.id,
+                summary,
+                reply_markup=close_markup(get_string(lang)),
+                fallback_client=app,
+                reply_to_message_id=getattr(message, "id", None),
+            )
         finally:
             _VOTESKIP_IN_FLIGHT.discard(chat_id)
         return
 
-    await message.reply_text(
+    from LakshmanMusic.utils.rich_ui import send_rich_receipt
+
+    await send_rich_receipt(
+        message.chat.id,
         _vote_card_text(head.get("title", "Current Track"), res.voted, res.needed, lang),
         reply_markup=_vote_markup(chat_id, res.voted, res.needed, lang),
+        fallback_client=app,
+        reply_to_message_id=getattr(message, "id", None),
     )
 
 
@@ -384,21 +402,42 @@ async def voteskip_callback(client, query: CallbackQuery):
         _VOTESKIP_IN_FLIGHT.add(chat_id)
         await query.answer(small_caps("vote-skip passed! skipping track..."))
         try:
+            from LakshmanMusic.utils.rich_ui import edit_rich_receipt, send_rich_receipt
+
             notify_chat = query.message.chat.id if query.message else chat_id
             summary = await _perform_community_skip(chat_id, notify_chat)
-            try:
-                await query.edit_message_text(summary)
-            except Exception:
-                await app.send_message(notify_chat, summary)
+            if query.message is not None:
+                await edit_rich_receipt(
+                    notify_chat,
+                    query.message.id,
+                    summary,
+                    reply_markup=close_markup(get_string(lang)),
+                    fallback_client=client,
+                    replace_if_needed=True,
+                )
+            else:
+                await send_rich_receipt(
+                    notify_chat,
+                    summary,
+                    reply_markup=close_markup(get_string(lang)),
+                    fallback_client=client,
+                )
         finally:
             _VOTESKIP_IN_FLIGHT.discard(chat_id)
         return
 
     await query.answer(f"✅ {res.voted}/{res.needed}")
     try:
-        await query.edit_message_text(
-            _vote_card_text(head.get("title", "Current Track"), res.voted, res.needed, lang),
-            reply_markup=_vote_markup(chat_id, res.voted, res.needed, lang),
-        )
+        from LakshmanMusic.utils.rich_ui import edit_rich_receipt
+
+        if query.message is not None:
+            await edit_rich_receipt(
+                query.message.chat.id,
+                query.message.id,
+                _vote_card_text(head.get("title", "Current Track"), res.voted, res.needed, lang),
+                reply_markup=_vote_markup(chat_id, res.voted, res.needed, lang),
+                fallback_client=client,
+                replace_if_needed=True,
+            )
     except Exception:
         pass

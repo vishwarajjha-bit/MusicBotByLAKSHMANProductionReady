@@ -36,6 +36,7 @@ from LakshmanMusic.utils.decorators.language import languageCB
 from LakshmanMusic.utils.formatters import seconds_to_min
 from LakshmanMusic.utils.inline import close_markup, stream_markup, stream_markup_timer
 from LakshmanMusic.utils.owner_links import get_safe_support_url
+from LakshmanMusic.utils.rich_ui import edit_rich_receipt, send_rich_receipt
 from LakshmanMusic.utils.stream.autoclear import auto_clean
 from LakshmanMusic.utils.thumbnails import get_thumb
 from config import (
@@ -244,9 +245,11 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
         await CallbackQuery.answer()
         await music_off(chat_id)
         await Lakshman.pause_stream(chat_id)
-        sent = await CallbackQuery.message.reply_text(
+        sent = await send_rich_receipt(
+            CallbackQuery.message.chat.id,
             _["admin_2"].format(mention),
             reply_markup=close_markup(_),
+            fallback_client=client,
         )
         schedule_ephemeral_delete(sent)
     elif command == "Resume":
@@ -255,9 +258,11 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
         await CallbackQuery.answer()
         await music_on(chat_id)
         await Lakshman.resume_stream(chat_id)
-        sent = await CallbackQuery.message.reply_text(
+        sent = await send_rich_receipt(
+            CallbackQuery.message.chat.id,
             _["admin_4"].format(mention),
             reply_markup=close_markup(_),
+            fallback_client=client,
         )
         schedule_ephemeral_delete(sent)
     elif command == "Autoplay":
@@ -317,8 +322,11 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
         await set_loop(chat_id, 0)
         await Lakshman.stop_stream(chat_id)
         await Lakshman.stop_stream_force(chat_id)
-        sent = await CallbackQuery.message.reply_text(
-            _["admin_5"].format(mention), reply_markup=close_markup(_)
+        sent = await send_rich_receipt(
+            CallbackQuery.message.chat.id,
+            _["admin_5"].format(mention),
+            reply_markup=close_markup(_),
+            fallback_client=client,
         )
         schedule_ephemeral_delete(sent)
         try:
@@ -328,7 +336,7 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
     elif command == "Skip" or command == "Replay":
         check = db.get(chat_id)
         if command == "Skip":
-            txt = f"➻ sᴛʀᴇᴀᴍ sᴋɪᴩᴩᴇᴅ 🎄\n│ \n└ʙʏ : {mention} 🥀"
+            txt = f"<b>⏭ sᴛʀᴇᴀᴍ sᴋɪᴘᴘᴇᴅ</b>\n└ <b>ʙʏ :</b> {mention}"
             popped = None
             try:
                 popped = check.pop(0)
@@ -343,19 +351,19 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                     ):
                         check = db.get(chat_id)
                 if not check:
-                    try:
-                        await CallbackQuery.edit_message_text(
-                            f"➻ sᴛʀᴇᴀᴍ sᴋɪᴩᴩᴇᴅ 🎄\n│ \n└ʙʏ : {mention} 🥀"
-                        )
-                    except Exception:
-                        pass
-                    sent = await CallbackQuery.message.reply_text(
-                        text=_["admin_6"].format(
+                    sent = await send_rich_receipt(
+                        CallbackQuery.message.chat.id,
+                        _["admin_6"].format(
                             mention, CallbackQuery.message.chat.title
                         ),
                         reply_markup=close_markup(_),
+                        fallback_client=client,
                     )
-                    schedule_ephemeral_delete([CallbackQuery.message, sent])
+                    try:
+                        await CallbackQuery.message.delete()
+                    except Exception:
+                        pass
+                    schedule_ephemeral_delete(sent)
                     try:
                         await Lakshman.stop_stream(chat_id)
                         return
@@ -363,25 +371,25 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                         return
             except:
                 try:
-                    try:
-                        await CallbackQuery.edit_message_text(
-                            f"➻ sᴛʀᴇᴀᴍ sᴋɪᴩᴩᴇᴅ 🎄\n│ \n└ʙʏ : {mention} 🥀"
-                        )
-                    except Exception:
-                        pass
-                    sent = await CallbackQuery.message.reply_text(
-                        text=_["admin_6"].format(
+                    sent = await send_rich_receipt(
+                        CallbackQuery.message.chat.id,
+                        _["admin_6"].format(
                             mention, CallbackQuery.message.chat.title
                         ),
                         reply_markup=close_markup(_),
+                        fallback_client=client,
                     )
-                    schedule_ephemeral_delete([CallbackQuery.message, sent])
+                    try:
+                        await CallbackQuery.message.delete()
+                    except Exception:
+                        pass
+                    schedule_ephemeral_delete(sent)
                     await Lakshman.stop_stream(chat_id)
                     return
                 except:
                     return
         else:
-            txt = f"➻ sᴛʀᴇᴀᴍ ʀᴇ-ᴘʟᴀʏᴇᴅ 🎄\n│ \n└ʙʏ : {mention} 🥀"
+            txt = f"<b>♻️ sᴛʀᴇᴀᴍ ʀᴇ-ᴘʟᴀʏᴇᴅ</b>\n└ <b>ʙʏ :</b> {mention}"
             if not check:
                 return await CallbackQuery.answer(_["queue_2"], show_alert=True)
             await CallbackQuery.answer()
@@ -403,7 +411,9 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                 )
                 queued_src = fp
             if not queued_src:
-                sent = await CallbackQuery.message.reply_text(_["call_6"])
+                sent = await send_rich_receipt(
+                    CallbackQuery.message.chat.id, _["call_6"], fallback_client=client
+                )
                 schedule_ephemeral_delete(sent)
                 return
             status = True if str(head.get("streamtype")) == "video" else None
@@ -417,7 +427,9 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             try:
                 await Lakshman.skip_stream(chat_id, queued_src, video=status)
             except Exception:
-                sent = await CallbackQuery.message.reply_text(_["call_6"])
+                sent = await send_rich_receipt(
+                    CallbackQuery.message.chat.id, _["call_6"], fallback_client=client
+                )
                 schedule_ephemeral_delete(sent)
                 return
             await music_on(chat_id)
@@ -471,10 +483,11 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             else:
                 head["mystic"] = None
             try:
-                sent = await app.send_message(
+                sent = await send_rich_receipt(
                     CallbackQuery.message.chat.id,
                     txt,
                     reply_markup=close_markup(_),
+                    fallback_client=client,
                 )
                 schedule_ephemeral_delete(sent)
             except Exception:
@@ -498,9 +511,11 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
         if "live_" in queued:
             n, link = await YouTube.video(videoid, True)
             if n == 0:
-                return await CallbackQuery.message.reply_text(
-                    text=_["admin_7"].format(title),
+                return await send_rich_receipt(
+                    CallbackQuery.message.chat.id,
+                    _["admin_7"].format(title),
                     reply_markup=close_markup(_),
+                    fallback_client=client,
                 )
             try:
                 image = await YouTube.thumbnail(videoid, True)
@@ -509,7 +524,9 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             try:
                 await Lakshman.skip_stream(chat_id, link, video=status, image=image)
             except:
-                return await CallbackQuery.message.reply_text(_["call_6"])
+                return await send_rich_receipt(
+                    CallbackQuery.message.chat.id, _["call_6"], fallback_client=client
+                )
             button = stream_markup(_, chat_id)
             cap = _["stream_1"].format(
                 f"https://t.me/{app.username}?start=info_{videoid}",
@@ -534,8 +551,15 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             db[chat_id][0]["mystic"] = run
             db[chat_id][0]["markup"] = "tg"
             try:
-                await CallbackQuery.edit_message_text(txt, reply_markup=close_markup(_))
-                schedule_ephemeral_delete(CallbackQuery.message)
+                receipt = await edit_rich_receipt(
+                    CallbackQuery.message.chat.id,
+                    CallbackQuery.message.id,
+                    txt,
+                    reply_markup=close_markup(_),
+                    fallback_client=client,
+                    replace_if_needed=True,
+                )
+                schedule_ephemeral_delete(receipt)
             except Exception:
                 pass
         elif "vid_" in queued:
@@ -604,8 +628,15 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             db[chat_id][0]["mystic"] = run
             db[chat_id][0]["markup"] = "stream"
             try:
-                await CallbackQuery.edit_message_text(txt, reply_markup=close_markup(_))
-                schedule_ephemeral_delete(CallbackQuery.message)
+                receipt = await edit_rich_receipt(
+                    CallbackQuery.message.chat.id,
+                    CallbackQuery.message.id,
+                    txt,
+                    reply_markup=close_markup(_),
+                    fallback_client=client,
+                    replace_if_needed=True,
+                )
+                schedule_ephemeral_delete(receipt)
             except Exception:
                 pass
             try:
@@ -616,7 +647,9 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             try:
                 await Lakshman.skip_stream(chat_id, videoid, video=status)
             except:
-                return await CallbackQuery.message.reply_text(_["call_6"])
+                return await send_rich_receipt(
+                    CallbackQuery.message.chat.id, _["call_6"], fallback_client=client
+                )
             button = stream_markup(_, chat_id)
             run = await _cb_reply_photo_or_text(
                 CallbackQuery.message,
@@ -627,8 +660,15 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             db[chat_id][0]["mystic"] = run
             db[chat_id][0]["markup"] = "tg"
             try:
-                await CallbackQuery.edit_message_text(txt, reply_markup=close_markup(_))
-                schedule_ephemeral_delete(CallbackQuery.message)
+                receipt = await edit_rich_receipt(
+                    CallbackQuery.message.chat.id,
+                    CallbackQuery.message.id,
+                    txt,
+                    reply_markup=close_markup(_),
+                    fallback_client=client,
+                    replace_if_needed=True,
+                )
+                schedule_ephemeral_delete(receipt)
             except Exception:
                 pass
         else:
@@ -642,7 +682,9 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
             try:
                 await Lakshman.skip_stream(chat_id, queued, video=status, image=image)
             except:
-                return await CallbackQuery.message.reply_text(_["call_6"])
+                return await send_rich_receipt(
+                    CallbackQuery.message.chat.id, _["call_6"], fallback_client=client
+                )
             if videoid == "telegram":
                 button = stream_markup(_, chat_id)
                 run = await _cb_reply_photo_or_text(
@@ -700,8 +742,15 @@ async def _execute_admin_cb_command(client, CallbackQuery, _, chat_id, command, 
                 db[chat_id][0]["mystic"] = run
                 db[chat_id][0]["markup"] = "stream"
             try:
-                await CallbackQuery.edit_message_text(txt, reply_markup=close_markup(_))
-                schedule_ephemeral_delete(CallbackQuery.message)
+                receipt = await edit_rich_receipt(
+                    CallbackQuery.message.chat.id,
+                    CallbackQuery.message.id,
+                    txt,
+                    reply_markup=close_markup(_),
+                    fallback_client=client,
+                    replace_if_needed=True,
+                )
+                schedule_ephemeral_delete(receipt)
             except Exception:
                 pass
         try:

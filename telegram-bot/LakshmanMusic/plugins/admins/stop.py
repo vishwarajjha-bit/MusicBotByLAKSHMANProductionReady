@@ -16,6 +16,7 @@ from LakshmanMusic.utils.database import set_autoplay, set_loop
 from LakshmanMusic.utils.decorators import AdminRightsCheck
 from LakshmanMusic.utils.group_controls import schedule_ephemeral_delete
 from LakshmanMusic.utils.inline import close_markup
+from LakshmanMusic.utils.rich_ui import send_rich_receipt
 from config import BANNED_USERS
 
 
@@ -36,7 +37,11 @@ async def stop_music(cli, message: Message, _, chat_id):
     await set_loop(chat_id, 0)
     await Lakshman.stop_stream(chat_id)
     await Lakshman.stop_stream_force(chat_id)
-    sent = await message.reply_text(
-        _["admin_5"].format(message.from_user.mention), reply_markup=close_markup(_)
+    sent = await send_rich_receipt(
+        message.chat.id,
+        _["admin_5"].format(message.from_user.mention),
+        reply_markup=close_markup(_),
+        fallback_client=cli,
+        reply_to_message_id=getattr(message, "id", None),
     )
     schedule_ephemeral_delete(sent)

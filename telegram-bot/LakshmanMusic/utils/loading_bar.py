@@ -558,11 +558,14 @@ class LoadingProgressController:
         if percent is not None:
             self._last_pct = max(self._last_pct, percent)
 
-        # If a previous edit is still in flight, skip queuing a pileup unless forced (stage change)
+        # If a previous edit is still in flight, skip queuing a pileup unless forced or stalled > 8s
         if self._pending_task is not None and not self._pending_task.done():
-            if not force:
+            pending_age = now - getattr(self, "_pending_started_ts", now)
+            if not force and pending_age < 8.0:
                 return False
             self._pending_task.cancel()
+
+        self._pending_started_ts = now
 
         async def _do_edit():
             if self._closed or self.mystic is None:
@@ -571,7 +574,9 @@ class LoadingProgressController:
                 kwargs: dict[str, Any] = {"disable_web_page_preview": True}
                 if self.reply_markup is not None:
                     kwargs["reply_markup"] = self.reply_markup
-                await self.mystic.edit_text(text, **kwargs)
+                await asyncio.wait_for(self.mystic.edit_text(text, **kwargs), timeout=6.0)
+            except asyncio.TimeoutError:
+                return
             except Exception as exc:
                 # Dynamically back off if Telegram signals FloodWait
                 wait_sec = getattr(exc, "value", None)

@@ -80,8 +80,15 @@ async def authusers(client, message: Message, _):
     if not _wtf:
         return await message.reply_text(_["setting_4"])
     else:
+        from LakshmanMusic.utils.rich_ui import send_rich_receipt
+
         j = 0
-        mystic = await message.reply_text(_["auth_6"])
+        mystic = await send_rich_receipt(
+            message.chat.id,
+            _["auth_6"],
+            fallback_client=client,
+            reply_to_message_id=getattr(message, "id", None),
+        )
         text = _["auth_7"].format(message.chat.title)
         for umm in _wtf:
             _umm = await get_authuser(message.chat.id, umm)
@@ -95,4 +102,13 @@ async def authusers(client, message: Message, _):
                 continue
             text += f"{j}➤ {user}[<code>{user_id}</code>]\n"
             text += f"   {_['auth_8']} {admin_name}[<code>{admin_id}</code>]\n\n"
-        await mystic.edit_text(text, reply_markup=close_markup(_))
+        if mystic is not None:
+            await mystic.edit_text(text, reply_markup=close_markup(_))
+        else:
+            await send_rich_receipt(
+                message.chat.id,
+                text,
+                reply_markup=close_markup(_),
+                fallback_client=client,
+                reply_to_message_id=getattr(message, "id", None),
+            )

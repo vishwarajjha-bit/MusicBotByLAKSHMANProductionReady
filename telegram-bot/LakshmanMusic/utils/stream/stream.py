@@ -745,17 +745,20 @@ async def _stream_impl(
                         target_percent=95,
                         mode="video" if status else "audio",
                     )
-                    direct_fallback = await resolve_direct_stream_url(
-                        link,
-                        dl_type="video" if status else "audio",
-                        query_or_id=vidid,
-                        timeout_sec=5.0,
-                        expected_duration_sec=(
-                            0
-                            if result.get("duration_estimated")
-                            else (int(time_to_seconds(duration_min) or 0) if duration_min else 0)
+                    direct_fallback = await asyncio.wait_for(
+                        resolve_direct_stream_url(
+                            link,
+                            dl_type="video" if status else "audio",
+                            query_or_id=vidid,
+                            timeout_sec=4.0,
+                            expected_duration_sec=(
+                                0
+                                if result.get("duration_estimated")
+                                else (int(time_to_seconds(duration_min) or 0) if duration_min else 0)
+                            ),
+                            expected_title=result.get("title") or title,
                         ),
-                        expected_title=result.get("title") or title,
+                        timeout=7.0,
                     )
                     if direct_fallback:
                         file_path = direct_fallback
@@ -783,7 +786,17 @@ async def _stream_impl(
                     thumb_task.cancel()
                 raise AssistantErr(_["play_14"])
 
-            async with get_chat_stream_lock(chat_id):
+            _chat_lock = get_chat_stream_lock(chat_id)
+            try:
+                await asyncio.wait_for(_chat_lock.acquire(), timeout=15.0)
+            except asyncio.TimeoutError:
+                progress_ctrl.close()
+                if thumb_task is not None and not thumb_task.done():
+                    thumb_task.cancel()
+                if direct and file_path:
+                    cleanup_chat_media_files([{"file": file_path}])
+                raise AssistantErr(_["play_14"])
+            try:
                 if is_chat_stop_stale(chat_id, start_gen):
                     progress_ctrl.close()
                     if thumb_task is not None and not thumb_task.done():
@@ -879,14 +892,20 @@ async def _stream_impl(
                         mode="video" if status else "audio",
                     )
                     try:
-                        await _join_or_force_swap(
-                            chat_id,
-                            original_chat_id,
-                            file_path,
-                            video=status,
-                            image=thumbnail,
-                            forceplay=forceplay,
+                        await asyncio.wait_for(
+                            _join_or_force_swap(
+                                chat_id,
+                                original_chat_id,
+                                file_path,
+                                video=status,
+                                image=thumbnail,
+                                forceplay=forceplay,
+                            ),
+                            timeout=35.0,
                         )
+                    except asyncio.TimeoutError:
+                        progress_ctrl.close()
+                        raise AssistantErr(_["play_14"])
                     except Exception:
                         progress_ctrl.close()
                         raise
@@ -936,6 +955,9 @@ async def _stream_impl(
                     if db.get(chat_id):
                         db[chat_id][0]["mystic"] = run
                         db[chat_id][0]["markup"] = "stream"
+            finally:
+                if _chat_lock.locked():
+                    _chat_lock.release()
         except asyncio.CancelledError:
             progress_ctrl.close()
             if thumb_task is not None and not thumb_task.done():

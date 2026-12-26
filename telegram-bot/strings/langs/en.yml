@@ -43,9 +43,9 @@ reload_3 : "<blockquote><b>⚠️ ʀᴇʟᴏᴀᴅ ғᴀɪʟᴇᴅ</b>\n» ᴍ�
 reload_4 : "<blockquote><b>♻️ ʀᴇʙᴏᴏᴛɪɴɢ...</b>\n└ ʀᴇʙᴏᴏᴛɪɴɢ {0} ғᴏʀ ʏᴏᴜʀ ᴄʜᴀᴛ.</blockquote>"
 reload_5 : "<blockquote><b>✅ ʀᴇʙᴏᴏᴛ ᴄᴏᴍᴘʟᴇᴛᴇ</b>\nsᴜᴄᴄᴇssғᴜʟʟʏ ʀᴇʙᴏᴏᴛᴇᴅ {0} ғᴏʀ ʏᴏᴜʀ ᴄʜᴀᴛ.\n└ sᴛᴀʀᴛ ᴘʟᴀʏɪɴɢ ᴀɢᴀɪɴ...</blockquote>"
 
-admin_1 : "<blockquote><b>ℹ️ ᴀʟʀᴇᴀᴅʏ ʀᴇsᴜᴍᴇᴅ</b>\n» ᴅɪᴅ ʏᴏᴜ ʀᴇᴍᴇᴍʙᴇʀ ᴛʜᴀᴛ ʏᴏᴜ'ᴠᴇ ʀᴇsᴜᴍᴇᴅ ᴛʜᴇ sᴛʀᴇᴀᴍ ?</blockquote>"
+admin_1 : "<blockquote><b>ℹ️ ᴀʟʀᴇᴀᴅʏ ᴘᴀᴜsᴇᴅ</b>\n» sᴛʀᴇᴀᴍ ɪs ᴀʟʀᴇᴀᴅʏ ᴘᴀᴜsᴇᴅ.</blockquote>"
 admin_2 : "<blockquote><b>⏸ 𝗦𝗧𝗥𝗘𝗔𝗠 𝗣𝗔𝗨𝗦𝗘𝗗</b>\n└ <b>ʙʏ :</b> {0}</blockquote>"
-admin_3 : "<blockquote><b>ℹ️ ᴀʟʀᴇᴀᴅʏ ᴘᴀᴜsᴇᴅ</b>\n» ᴅɪᴅ ʏᴏᴜ ʀᴇᴍᴇᴍʙᴇʀ ᴛʜᴀᴛ ʏᴏᴜ'ᴠᴇ ᴘᴀᴜsᴇᴅ ᴛʜᴇ sᴛʀᴇᴀᴍ ?</blockquote>"
+admin_3 : "<blockquote><b>ℹ️ ᴀʟʀᴇᴀᴅʏ ᴘʟᴀʏɪɴɢ</b>\n» sᴛʀᴇᴀᴍ ɪs ᴀʟʀᴇᴀᴅʏ ᴘʟᴀʏɪɴɢ.</blockquote>"
 admin_4 : "<blockquote><b>▶️ 𝗦𝗧𝗥𝗘𝗔𝗠 𝗥𝗘𝗦𝗨𝗠𝗘𝗗</b>\n└ <b>ʙʏ :</b> {0}</blockquote>"
 admin_5 : "<blockquote><b>⏹ 𝗦𝗧𝗥𝗘𝗔𝗠 𝗦𝗧𝗢𝗣𝗣𝗘𝗗</b>\n└ <b>ʙʏ :</b> {0}</blockquote>"
 admin_6 : "<blockquote><b>⏭ 𝗦𝗧𝗥𝗘𝗔𝗠 𝗦𝗞𝗜𝗣𝗣𝗘𝗗</b>\n├ <b>ʙʏ :</b> {0}\n└ ɴᴏ ᴍᴏʀᴇ ǫᴜᴇᴜᴇᴅ ᴛʀᴀᴄᴋs ɪɴ {1}, ʟᴇᴀᴠɪɴɢ ᴠɪᴅᴇᴏᴄʜᴀᴛ.</blockquote>"

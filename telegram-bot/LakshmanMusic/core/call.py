@@ -1498,7 +1498,14 @@ class Call(PyTgCalls):
                 from LakshmanMusic.utils.autoplay_prefetch import resolve_or_consume_autoplay
 
                 orig_chat = popped.get("chat_id") or chat_id
-                if await resolve_or_consume_autoplay(chat_id, popped, orig_chat):
+                try:
+                    resolved = await asyncio.wait_for(
+                        resolve_or_consume_autoplay(chat_id, popped, orig_chat),
+                        timeout=25.0,
+                    )
+                except Exception:
+                    resolved = False
+                if resolved:
                     check = db.get(chat_id)
 
             if not check:
