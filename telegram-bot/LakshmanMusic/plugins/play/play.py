@@ -7,10 +7,12 @@
 # All rights reserved.
 
 import asyncio
+import logging
 import random
 import string
 
 from pyrogram import filters
+from pyrogram.errors import FloodWait
 from pyrogram.types import InlineKeyboardMarkup, InputMediaPhoto, Message
 from pytgcalls.exceptions import NoActiveGroupCall
 
@@ -46,27 +48,68 @@ from LakshmanMusic.utils.loading_bar import (
     render_loading_bar,
 )
 from LakshmanMusic.utils.logger import play_logs
+from LakshmanMusic.utils.rich_ui import edit_rich_receipt, send_rich_receipt
 from LakshmanMusic.utils.stream.stream import stream
 from config import BANNED_USERS, lyrical
+
+LOGGER = logging.getLogger(__name__)
 
 
 async def _edit_failed_fetch(mystic, _, chat_id, text=None):
     err_text = text or _["play_3"]
     markup = InlineKeyboardMarkup(failed_fetch_markup(_, chat_id))
+    target_chat_id = (
+        mystic.chat.id
+        if mystic is not None and getattr(mystic, "chat", None) is not None
+        else chat_id
+    )
     if mystic is not None:
         try:
-            return await asyncio.wait_for(
-                mystic.edit_text(err_text, reply_markup=markup, disable_web_page_preview=True),
-                timeout=8.0,
+            updated = await asyncio.wait_for(
+                edit_rich_receipt(
+                    target_chat_id,
+                    mystic.id,
+                    err_text,
+                    reply_markup=markup,
+                    fallback_client=app,
+                    replace_if_needed=True,
+                ),
+                timeout=10.0,
             )
+            if updated is not None:
+                return updated
+        except Exception as exc:
+            LOGGER.warning(
+                "Rich failed-fetch edit failed (chat=%s msg=%s): %s",
+                target_chat_id,
+                getattr(mystic, "id", None),
+                exc,
+            )
+        try:
+            await mystic.delete()
         except Exception:
-            try:
-                await mystic.delete()
-            except Exception:
-                pass
+            pass
+    try:
+        sent = await asyncio.wait_for(
+            send_rich_receipt(
+                target_chat_id,
+                err_text,
+                reply_markup=markup,
+                fallback_client=app,
+            ),
+            timeout=10.0,
+        )
+        if sent is not None:
+            return sent
+    except Exception as exc:
+        LOGGER.warning(
+            "Rich failed-fetch send failed (chat=%s): %s",
+            target_chat_id,
+            exc,
+        )
     try:
         return await app.send_message(
-            chat_id=chat_id,
+            chat_id=target_chat_id,
             text=err_text,
             reply_markup=markup,
             disable_web_page_preview=True,
@@ -101,6 +144,7 @@ async def _edit_stream_error(mystic, _, chat_id, exc):
     ex_type = type(exc).__name__
     if ex_type == "AssistantErr":
         err = str(exc)
+        LOGGER.warning("Play stream AssistantErr (chat=%s): %s", chat_id, err)
         if err == _["play_14"] or err == _["play_3"] or "fetch" in err.lower():
             return await _edit_failed_fetch(mystic, _, chat_id, err)
         return await _safe_edit_or_send(mystic, chat_id, err)
@@ -114,6 +158,13 @@ async def _edit_stream_error(mystic, _, chat_id, exc):
             "» <i>Sᴇɴᴅ ᴀ ᴠɪᴅᴇᴏ/ᴀᴜᴅɪᴏ ᴡɪᴛʜ sᴏᴜɴᴅ ᴀɴᴅ ᴛʀʏ ᴀɢᴀɪɴ.</i>",
         )
     # Never expose raw Python exception names (e.g. FileNotFoundError) in group chats
+    LOGGER.warning(
+        "Play stream error (chat=%s): %s: %s",
+        chat_id,
+        ex_type,
+        exc,
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
     return await _edit_failed_fetch(mystic, _, chat_id, _["play_14"])
 
 
@@ -181,8 +232,31 @@ async def play_commnd(
             msg = await app.send_message(
                 message.chat.id, status_text, disable_web_page_preview=True
             )
-        except Exception:
-            msg = await message.reply_text(status_text, disable_web_page_preview=True)
+        except FloodWait as fw:
+            LOGGER.warning(
+                "FloodWait sending /play loading message (chat=%s wait=%ss)",
+                message.chat.id,
+                getattr(fw, "value", fw),
+            )
+            return None
+        except Exception as exc:
+            try:
+                msg = await message.reply_text(status_text, disable_web_page_preview=True)
+            except FloodWait as fw:
+                LOGGER.warning(
+                    "FloodWait replying /play loading message (chat=%s wait=%ss)",
+                    message.chat.id,
+                    getattr(fw, "value", fw),
+                )
+                return None
+            except Exception as reply_exc:
+                LOGGER.warning(
+                    "Failed to send /play loading message (chat=%s): %s / %s",
+                    message.chat.id,
+                    exc,
+                    reply_exc,
+                )
+                return None
         if (
             media_kind not in ("audio", "video", "unsupported_doc")
             and not search_progress_stopped
@@ -382,7 +456,14 @@ async def play_commnd(
                 else:
                     try:
                         details, track_id = await YouTube.track(url)
-                    except:
+                    except Exception as exc:
+                        LOGGER.warning(
+                            "YouTube.track(url) failed (chat=%s url=%s): %s",
+                            chat_id,
+                            url,
+                            exc,
+                            exc_info=True,
+                        )
                         return await _stop_and_fail()
                     mystic = await _get_mystic(stop_search=True)
                     if not details:
@@ -521,7 +602,14 @@ async def play_commnd(
                         chat_id=config.LOGGER_ID,
                         text=_["play_17"],
                     )
-                except Exception:
+                except Exception as exc:
+                    LOGGER.warning(
+                        "stream_call failed (chat=%s url=%s): %s",
+                        chat_id,
+                        url,
+                        exc,
+                        exc_info=True,
+                    )
                     return await _stop_and_fail(_["play_14"])
                 _stop_search_progress()
                 await mystic.edit_text(_["str_2"])
@@ -556,7 +644,13 @@ async def play_commnd(
             try:
                 details, track_id = await YouTube.track(query)
             except Exception as ex:
-                print(ex)
+                LOGGER.warning(
+                    "YouTube.track(query) failed (chat=%s query=%r): %s",
+                    chat_id,
+                    query,
+                    ex,
+                    exc_info=True,
+                )
                 return await _stop_and_fail()
             mystic = await _get_mystic(stop_search=True)
             if not details:
@@ -705,7 +799,14 @@ async def play_music(client, CallbackQuery, _):
     try:
         try:
             details, track_id = await YouTube.track(vidid, True)
-        except:
+        except Exception as exc:
+            LOGGER.warning(
+                "YouTube.track(vidid) callback failed (chat=%s vidid=%s): %s",
+                chat_id,
+                vidid,
+                exc,
+                exc_info=True,
+            )
             cb_progress.close()
             return await _edit_failed_fetch(mystic, _, chat_id)
     finally:

@@ -7,6 +7,8 @@
 #
 # All rights reserved.
 
+import asyncio
+
 from pyrogram.enums import ChatType
 from pyrogram.types import InlineKeyboardMarkup
 from LakshmanMusic.utils.inline.buttons import styled_button
@@ -48,6 +50,9 @@ async def _has_live_assistant_call(chat_id: int) -> bool:
                 continue
             for attr in ("calls", "active_calls"):
                 calls_obj = getattr(client, attr, None)
+                if asyncio.iscoroutine(calls_obj):
+                    calls_obj.close()
+                    continue
                 if callable(calls_obj):
                     continue
                 if isinstance(calls_obj, dict) and chat_id in calls_obj:

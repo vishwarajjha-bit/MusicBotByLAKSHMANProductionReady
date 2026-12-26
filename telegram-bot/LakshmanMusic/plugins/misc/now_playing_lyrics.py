@@ -118,14 +118,21 @@ async def live_lyrics_open_cb(client, query: CallbackQuery):
 
     head = playing[0]
     raw_title = str(head.get("title") or "").strip()
-    dur_sec = int(head.get("seconds") or 0)
+    dur_sec = int(head.get("old_second") or head.get("seconds") or 0)
+    vidid = str(head.get("vidid") or "").strip()
+    audio_path = str(head.get("file") or "").strip()
     if not raw_title:
         return await query.answer("Track title unavailable.", show_alert=True)
 
     try:
         lyrics_data = await asyncio.wait_for(
-            fetch_live_lyrics(raw_title, duration_sec=dur_sec),
-            timeout=8.0,
+            fetch_live_lyrics(
+                raw_title,
+                duration_sec=dur_sec,
+                vidid=vidid,
+                audio_path=audio_path,
+            ),
+            timeout=9.0,
         )
     except asyncio.TimeoutError:
         return await query.answer("Lyrics lookup timed out — try again.", show_alert=True)
@@ -168,6 +175,22 @@ async def live_lyrics_refresh_cb(client, query: CallbackQuery):
         await query.answer("🔄 Lyrics re-synced!", show_alert=False)
     else:
         await query.answer("No active live lyrics card — tap 📝 Lyrics on the player.", show_alert=True)
+
+
+@app.on_callback_query(filters.regex(r"^LyricsShift\|(-?\d+)\|(-?\d+)$") & ~BANNED_USERS)
+async def live_lyrics_shift_cb(client, query: CallbackQuery):
+    from LakshmanMusic.utils.live_lyrics import shift_live_lyrics_offset
+
+    chat_id = int(query.matches[0].group(1))
+    delta = int(query.matches[0].group(2))
+    delta = max(-5, min(5, delta))
+    new_offset = await shift_live_lyrics_offset(chat_id, float(delta))
+    if new_offset is None:
+        return await query.answer("No active live lyrics card — tap 📝 Lyrics on the player.", show_alert=True)
+    if abs(new_offset) < 0.01:
+        await query.answer("✅ Sync offset reset (0s)", show_alert=False)
+    else:
+        await query.answer(f"🎚 Sync offset: {new_offset:+.0f}s", show_alert=False)
 
 
 @app.on_callback_query(filters.regex(r"^LyricsClose\|(-?\d+)$") & ~BANNED_USERS)

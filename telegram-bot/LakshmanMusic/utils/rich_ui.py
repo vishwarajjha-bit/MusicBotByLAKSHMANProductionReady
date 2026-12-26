@@ -2045,7 +2045,14 @@ async def send_rich_receipt(
                 if "method not found" in err_low:
                     _RICH_SUPPORTED = False
                     break
-                if any(tok in err_low for tok in _TRANSIENT_ERR_MARKERS):
+                if "message to be replied not found" in err_low and "reply_parameters" in payload:
+                    payload.pop("reply_parameters", None)
+                    reply_to_message_id = None
+                    ok, data = await _bot_api_post("sendRichMessage", payload)
+                    if not ok:
+                        err_desc = str(data.get("description") or data)
+                        err_low = err_desc.lower()
+                if not ok and any(tok in err_low for tok in _TRANSIENT_ERR_MARKERS):
                     await asyncio.sleep(0.35)
                     ok, data = await _bot_api_post("sendRichMessage", payload)
             if ok:

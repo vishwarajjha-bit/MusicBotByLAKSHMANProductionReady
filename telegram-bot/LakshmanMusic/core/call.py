@@ -594,6 +594,9 @@ class Call(PyTgCalls):
         client: PyTgCalls,
         chat_id: int,
         stream: types.MediaStream,
+        *,
+        base_sec: float = 0.0,
+        speed: float | None = 1.0,
     ):
         try:
             await client.play(
@@ -601,6 +604,12 @@ class Call(PyTgCalls):
                 stream=stream,
                 config=types.GroupCallConfig(auto_start=False),
             )
+            try:
+                from LakshmanMusic.utils.playback_clock import mark_stream_started
+
+                mark_stream_started(chat_id, base_sec=base_sec, speed=speed)
+            except Exception:
+                pass
         except exceptions.NoActiveGroupCall:
             raise
         except exceptions.NoAudioSourceFound:
@@ -615,6 +624,12 @@ class Call(PyTgCalls):
         assistant = await group_assistant(self, chat_id)
         try:
             await assistant.pause(chat_id)
+            try:
+                from LakshmanMusic.utils.playback_clock import mark_stream_paused
+
+                mark_stream_paused(chat_id)
+            except Exception:
+                pass
             return True
         except _NOT_IN_CALL_ERRORS as exc:
             LOGGER(__name__).debug(
@@ -634,6 +649,12 @@ class Call(PyTgCalls):
         assistant = await group_assistant(self, chat_id)
         try:
             await assistant.resume(chat_id)
+            try:
+                from LakshmanMusic.utils.playback_clock import mark_stream_resumed
+
+                mark_stream_resumed(chat_id)
+            except Exception:
+                pass
             return True
         except _NOT_IN_CALL_ERRORS as exc:
             LOGGER(__name__).debug(
@@ -698,6 +719,12 @@ class Call(PyTgCalls):
                 if await self._safe_leave_call(client, chat_id):
                     break
         try:
+            from LakshmanMusic.utils.playback_clock import clear_stream_clock
+
+            clear_stream_clock(chat_id)
+        except Exception:
+            pass
+        try:
             await _clear_(chat_id, preserve_transition_guard=True)
         except Exception:
             pass
@@ -716,6 +743,12 @@ class Call(PyTgCalls):
             from LakshmanMusic.utils.autoplay_prefetch import clear_preloaded_autoplay
 
             clear_preloaded_autoplay(chat_id)
+        except Exception:
+            pass
+        try:
+            from LakshmanMusic.utils.playback_clock import clear_stream_clock
+
+            clear_stream_clock(chat_id)
         except Exception:
             pass
         _mark_stream_transition(chat_id, 3.0)
@@ -841,7 +874,13 @@ class Call(PyTgCalls):
 
         if _is_same_active_track():
             _mark_stream_transition(chat_id, 3.0)
-            await self._play_on_assistant(assistant, chat_id, stream)
+            await self._play_on_assistant(
+                assistant,
+                chat_id,
+                stream,
+                base_sec=float(con_seconds),
+                speed=float(target_speed),
+            )
         else:
             raise AssistantErr("Active track changed while adjusting speed.")
 
@@ -1085,7 +1124,15 @@ class Call(PyTgCalls):
             ffmpeg=ffmpeg,
         )
         _mark_stream_transition(chat_id, 3.0)
-        await self._play_on_assistant(assistant, chat_id, stream)
+        from LakshmanMusic.utils.playback_clock import parse_seek_to_seconds
+
+        await self._play_on_assistant(
+            assistant,
+            chat_id,
+            stream,
+            base_sec=parse_seek_to_seconds(safe_seek),
+            speed=None,
+        )
 
     @capture_internal_err
     async def stream_call(self, link):
@@ -1219,8 +1266,11 @@ class Call(PyTgCalls):
                 await asyncio.sleep(0.25)
         _invalidate_pytgcalls_chat_cache(assistant, chat_id)
         _mark_stream_transition(chat_id, 5.0)
+        from LakshmanMusic.utils.playback_clock import parse_seek_to_seconds
+
+        _join_base_sec = parse_seek_to_seconds(safe_seek) if seek_ffmpeg else 0.0
         try:
-            await self._play_on_assistant(assistant, chat_id, stream)
+            await self._play_on_assistant(assistant, chat_id, stream, base_sec=_join_base_sec, speed=1.0)
         except exceptions.NoActiveGroupCall:
             # 1. Check whether the assistant is actually banned without unban rights
             try:
@@ -1249,7 +1299,7 @@ class Call(PyTgCalls):
                 await _refresh_assistant_group_call(assistant, chat_id)
                 _mark_stream_transition(chat_id, 5.0)
                 try:
-                    await self._play_on_assistant(assistant, chat_id, stream)
+                    await self._play_on_assistant(assistant, chat_id, stream, base_sec=_join_base_sec, speed=1.0)
                     joined_after_refresh = True
                     break
                 except exceptions.NoActiveGroupCall:
@@ -1293,7 +1343,8 @@ class Call(PyTgCalls):
                     else stream
                 )
                 try:
-                    await self._play_on_assistant(assistant, chat_id, retry_stream)
+                    _retry_base = 0.0 if (seek_ffmpeg and retry_idx > 0) else _join_base_sec
+                    await self._play_on_assistant(assistant, chat_id, retry_stream, base_sec=_retry_base, speed=1.0)
                     last_exc = None
                     break
                 except exceptions.NoActiveGroupCall as nac_exc:
@@ -1322,7 +1373,7 @@ class Call(PyTgCalls):
                 else stream
             )
             try:
-                await self._play_on_assistant(assistant, chat_id, fallback_stream)
+                await self._play_on_assistant(assistant, chat_id, fallback_stream, base_sec=_join_base_sec, speed=1.0)
             except exceptions.NoActiveGroupCall:
                 raise AssistantErr(_["call_8"])
             except Exception as exc:

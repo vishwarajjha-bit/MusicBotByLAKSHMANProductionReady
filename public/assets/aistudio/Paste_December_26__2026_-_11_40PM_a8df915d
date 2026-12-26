@@ -1,0 +1,168 @@
+MusicBotByLAKSHMANProductionReady$ journalctl -u <service-name> -n 120 --no-pager
+-bash: service-name: No such file or directory
+ubuntu@ip-172-31-45-46:~/MusicBotByLAKSHMANProductionReady$ ls -la && systemctl list-units --type=service --all | grep -iE 'music|bot|lakshman|ondine'
+total 72
+drwxrwxr-x  5 ubuntu ubuntu  4096 Dec 24 18:18 .
+drwxr-x---  6 ubuntu ubuntu  4096 Dec 23 17:41 ..
+-rw-rw-r--  1 ubuntu ubuntu    90 Dec 23 10:38 .env.example
+drwxrwxr-x  8 ubuntu ubuntu  4096 Dec 26 17:54 .git
+-rw-rw-r--  1 ubuntu ubuntu   199 Dec 23 10:38 .gitignore
+-rw-rw-r--  1 ubuntu ubuntu 30971 Dec 23 10:38 LAKSHMANMUSIC_GUIDE.md
+-rw-rw-r--  1 ubuntu ubuntu   285 Dec 23 10:38 metadata.json
+-rw-r--r--  1 ubuntu ubuntu   262 Dec 24 18:18 package.json
+drwxrwxr-x  3 ubuntu ubuntu  4096 Dec 23 11:58 public
+-rw-r--r--  1 ubuntu ubuntu  3862 Dec 24 18:18 server.mjs
+drwxrwxr-x 13 ubuntu ubuntu  4096 Dec 26 18:04 telegram-bot
+  lakshman-bot.service                           loaded    active   running LakshmanMusic Telegram Bot
+ubuntu@ip-172-31-45-46:~/MusicBotByLAKSHMANProductionReady$ journalctl -u lakshman-bot.service -n 150 --no-pager
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/LakshmanMusic/utils/inline/buttons.py", line 183, in wrapper
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     result = await orig_fn(self, *args, **kwargs)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/methods/messages/send_message.py", line 212, in send_message
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     r = await self.invoke(rpc)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:         ^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/methods/advanced/invoke.py", line 80, in invoke
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     r = await self.session.invoke(
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/session/session.py", line 443, in invoke
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     return await self.invoke(query, retries - 1, timeout)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/session/session.py", line 443, in invoke
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     return await self.invoke(query, retries - 1, timeout)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/session/session.py", line 443, in invoke
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     return await self.invoke(query, retries - 1, timeout)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/session/session.py", line 420, in invoke
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     return await self.send(query, timeout=timeout)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/session/session.py", line 377, in send
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     RPCError.raise_it(result, type(data))
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/errors/rpc_error.py", line 93, in raise_it
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     raise getattr(
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]: pyrogram.errors.exceptions.flood_420.FloodWait: Telegram says: [420 FLOOD_WAIT_X] (caused by "messages.SendMessage") Pyrogram 2.3.69 thinks: A wait of 17 seconds is required
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]: During handling of the above exception, another exception occurred:
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]: Traceback (most recent call last):
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/dispatcher.py", line 383, in _dispatch_to_handlers
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     await self._execute_handler(handler, *args)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/dispatcher.py", line 410, in _execute_handler
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     await handler.callback(self.client, *args)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/handlers/message_handler.py", line 154, in resolve_future_or_callback
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     await self.original_callback(client, message, *args)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/LakshmanMusic/utils/decorators/play.py", line 315, in wrapper
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     return await command(
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:            ^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/LakshmanMusic/plugins/play/play.py", line 561, in play_commnd
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     mystic = await _get_mystic(stop_search=True)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/LakshmanMusic/plugins/play/play.py", line 223, in _get_mystic
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     mystic = await mystic_task
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:              ^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/LakshmanMusic/plugins/play/play.py", line 185, in _send_mystic
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     msg = await message.reply_text(status_text, disable_web_page_preview=True)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/types/messages_and_media/message.py", line 1611, in reply_text
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     return await self._client.send_message(
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/LakshmanMusic/utils/inline/buttons.py", line 183, in wrapper
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     result = await orig_fn(self, *args, **kwargs)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/methods/messages/send_message.py", line 212, in send_message
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     r = await self.invoke(rpc)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:         ^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/methods/advanced/invoke.py", line 80, in invoke
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     r = await self.session.invoke(
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/session/session.py", line 420, in invoke
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     return await self.send(query, timeout=timeout)
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/session/session.py", line 377, in send
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     RPCError.raise_it(result, type(data))
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:   File "/home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/.venv/lib/python3.12/site-packages/pyrogram/errors/rpc_error.py", line 93, in raise_it
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]:     raise getattr(
+Dec 26 14:53:43 ip-172-31-45-46 python[21732]: pyrogram.errors.exceptions.flood_420.FloodWait: Telegram says: [420 FLOOD_WAIT_X] (caused by "messages.SendMessage") Pyrogram 2.3.69 thinks: A wait of 17 seconds is required
+Dec 26 15:11:10 ip-172-31-45-46 python[21732]: [26-Dec-26 15:11:10 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8064380393 target=8064380393 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 15:11:19 ip-172-31-45-46 python[21732]: [26-Dec-26 15:11:19 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8064380393): Forbidden: bot can't initiate conversation with a user
+Dec 26 15:11:19 ip-172-31-45-46 python[21732]: [26-Dec-26 15:11:19 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8064380393 target=8064380393 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 15:37:16 ip-172-31-45-46 python[21732]: /home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/LakshmanMusic/utils/decorators/admins.py:50: RuntimeWarning: coroutine 'CallHolder.calls' was never awaited
+Dec 26 15:37:16 ip-172-31-45-46 python[21732]:   calls_obj = getattr(client, attr, None)
+Dec 26 15:37:16 ip-172-31-45-46 python[21732]: RuntimeWarning: Enable tracemalloc to get the object allocation traceback
+Dec 26 15:38:29 ip-172-31-45-46 python[21732]: [26-Dec-26 15:38:29 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8936602044 target=8936602044 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 15:38:35 ip-172-31-45-46 python[21732]: [26-Dec-26 15:38:35 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8936602044): Forbidden: bot can't initiate conversation with a user
+Dec 26 15:38:35 ip-172-31-45-46 python[21732]: [26-Dec-26 15:38:35 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8936602044 target=8936602044 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 15:39:11 ip-172-31-45-46 python[21732]: [26-Dec-26 15:39:11 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8936602044 target=8936602044 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 15:39:20 ip-172-31-45-46 python[21732]: [26-Dec-26 15:39:20 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8936602044): Forbidden: bot can't initiate conversation with a user
+Dec 26 15:39:20 ip-172-31-45-46 python[21732]: [26-Dec-26 15:39:20 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8936602044 target=8936602044 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 15:44:12 ip-172-31-45-46 python[21732]: [26-Dec-26 15:44:12 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8936602044 target=8936602044 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 15:44:18 ip-172-31-45-46 python[21732]: [26-Dec-26 15:44:18 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8936602044): Forbidden: bot can't initiate conversation with a user
+Dec 26 15:44:18 ip-172-31-45-46 python[21732]: [26-Dec-26 15:44:18 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8936602044 target=8936602044 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 15:55:48 ip-172-31-45-46 python[21732]: [26-Dec-26 15:55:48 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=6059311555 target=6059311555 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 15:55:53 ip-172-31-45-46 python[21732]: [26-Dec-26 15:55:53 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8881386821 target=8881386821 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 15:55:54 ip-172-31-45-46 python[21732]: [26-Dec-26 15:55:54 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=6059311555): Forbidden: bot can't initiate conversation with a user
+Dec 26 15:55:54 ip-172-31-45-46 python[21732]: [26-Dec-26 15:55:54 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=6059311555 target=6059311555 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 15:55:57 ip-172-31-45-46 python[21732]: [26-Dec-26 15:55:57 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8881386821 target=8881386821 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 15:55:59 ip-172-31-45-46 python[21732]: [26-Dec-26 15:55:59 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM SENT source=join_request user=8881386821 target=8881386821 group=-1005768453249 mode=photo_html msg_id=164
+Dec 26 15:56:12 ip-172-31-45-46 python[21732]: [26-Dec-26 15:56:12 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8881386821 target=8881386821 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 15:56:29 ip-172-31-45-46 python[21732]: [26-Dec-26 15:56:29 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8881386821): Forbidden: bot can't initiate conversation with a user
+Dec 26 15:56:29 ip-172-31-45-46 python[21732]: [26-Dec-26 15:56:29 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8881386821 target=8881386821 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 15:56:29 ip-172-31-45-46 python[21732]: [26-Dec-26 15:56:29 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8881386821 target=8881386821 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 15:57:39 ip-172-31-45-46 python[21732]: [26-Dec-26 15:57:39 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8387631243 target=8387631243 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 15:57:56 ip-172-31-45-46 python[21732]: [26-Dec-26 15:57:56 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8387631243): Forbidden: bot can't initiate conversation with a user
+Dec 26 15:57:56 ip-172-31-45-46 python[21732]: [26-Dec-26 15:57:56 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8387631243 target=8387631243 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 16:02:01 ip-172-31-45-46 python[21732]: [26-Dec-26 16:02:01 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8439360270 target=8439360270 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:02:05 ip-172-31-45-46 python[21732]: [26-Dec-26 16:02:05 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8439360270): Forbidden: bot can't initiate conversation with a user
+Dec 26 16:02:05 ip-172-31-45-46 python[21732]: [26-Dec-26 16:02:05 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8439360270 target=8439360270 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 16:02:54 ip-172-31-45-46 python[21732]: [26-Dec-26 16:02:54 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=6034313644 target=6034313644 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:02:59 ip-172-31-45-46 python[21732]: [26-Dec-26 16:02:59 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=6034313644): Forbidden: bot can't initiate conversation with a user
+Dec 26 16:02:59 ip-172-31-45-46 python[21732]: [26-Dec-26 16:02:59 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=6034313644 target=6034313644 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 16:03:13 ip-172-31-45-46 python[21732]: [26-Dec-26 16:03:13 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=6034313644 target=6034313644 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:03:18 ip-172-31-45-46 python[21732]: [26-Dec-26 16:03:18 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM SENT source=join_request user=6034313644 target=6034313644 group=-1005768453249 mode=photo_html msg_id=165
+Dec 26 16:03:33 ip-172-31-45-46 python[21732]: [26-Dec-26 16:03:33 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8626942602 target=8626942602 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:03:37 ip-172-31-45-46 python[21732]: [26-Dec-26 16:03:37 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8626942602): Forbidden: bot can't initiate conversation with a user
+Dec 26 16:03:37 ip-172-31-45-46 python[21732]: [26-Dec-26 16:03:37 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8626942602 target=8626942602 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 16:09:18 ip-172-31-45-46 python[21732]: [26-Dec-26 16:09:18 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8425246035 target=8425246035 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:09:23 ip-172-31-45-46 python[21732]: [26-Dec-26 16:09:23 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8425246035): Forbidden: bot can't initiate conversation with a user
+Dec 26 16:09:23 ip-172-31-45-46 python[21732]: [26-Dec-26 16:09:23 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8425246035 target=8425246035 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 16:09:49 ip-172-31-45-46 python[21732]: [26-Dec-26 16:09:49 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8400936226 target=8400936226 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:09:53 ip-172-31-45-46 python[21732]: [26-Dec-26 16:09:53 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8400936226): Forbidden: bot can't initiate conversation with a user
+Dec 26 16:09:53 ip-172-31-45-46 python[21732]: [26-Dec-26 16:09:53 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8400936226 target=8400936226 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 16:11:28 ip-172-31-45-46 python[21732]: [26-Dec-26 16:11:28 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8238060819 target=8238060819 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:11:38 ip-172-31-45-46 python[21732]: [26-Dec-26 16:11:38 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8238060819): Forbidden: bot can't initiate conversation with a user
+Dec 26 16:11:38 ip-172-31-45-46 python[21732]: [26-Dec-26 16:11:38 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8238060819 target=8238060819 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 16:11:49 ip-172-31-45-46 python[21732]: [26-Dec-26 16:11:49 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8322210498 target=8322210498 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:11:58 ip-172-31-45-46 python[21732]: [26-Dec-26 16:11:58 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8322210498): Forbidden: bot can't initiate conversation with a user
+Dec 26 16:11:58 ip-172-31-45-46 python[21732]: [26-Dec-26 16:11:58 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8322210498 target=8322210498 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 16:12:08 ip-172-31-45-46 python[21732]: [26-Dec-26 16:12:08 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8927727142 target=8927727142 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:12:16 ip-172-31-45-46 python[21732]: [26-Dec-26 16:12:16 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8927727142): Forbidden: bot can't initiate conversation with a user
+Dec 26 16:12:16 ip-172-31-45-46 python[21732]: [26-Dec-26 16:12:16 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8927727142 target=8927727142 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 16:12:30 ip-172-31-45-46 python[21732]: [26-Dec-26 16:12:30 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8736740306 target=8736740306 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:12:33 ip-172-31-45-46 python[21732]: [26-Dec-26 16:12:33 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8736740306): Forbidden: bot can't initiate conversation with a user
+Dec 26 16:12:33 ip-172-31-45-46 python[21732]: [26-Dec-26 16:12:33 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8736740306 target=8736740306 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 16:13:05 ip-172-31-45-46 python[21732]: [26-Dec-26 16:13:05 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8237342226 target=8237342226 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:13:15 ip-172-31-45-46 python[21732]: [26-Dec-26 16:13:15 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8237342226): Forbidden: bot can't initiate conversation with a user
+Dec 26 16:13:15 ip-172-31-45-46 python[21732]: [26-Dec-26 16:13:15 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8237342226 target=8237342226 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 16:13:27 ip-172-31-45-46 python[21732]: [26-Dec-26 16:13:27 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=8857140620 target=8857140620 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:13:35 ip-172-31-45-46 python[21732]: [26-Dec-26 16:13:35 - WARNING] - LakshmanMusic.utils.rich_ui - sendPhoto multipart failed (chat=8857140620): Forbidden: bot can't initiate conversation with a user
+Dec 26 16:13:35 ip-172-31-45-46 python[21732]: [26-Dec-26 16:13:35 - WARNING] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM send failed source=join_request user=8857140620 target=8857140620 group=-1005768453249 error=Forbidden: bot can't initiate conversation with a user
+Dec 26 16:44:05 ip-172-31-45-46 python[21732]: [26-Dec-26 16:44:05 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM enqueued source=join_request user=6034313644 target=6034313644 group=-1005768453249 (˹𝐌ɪᴋᴀsᴀ ꭙ 𝐖ᴏʀʟᴅ 🌺)
+Dec 26 16:44:10 ip-172-31-45-46 python[21732]: [26-Dec-26 16:44:10 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Auto-DM SENT source=join_request user=6034313644 target=6034313644 group=-1005768453249 mode=photo_html msg_id=166
+Dec 26 17:50:48 ip-172-31-45-46 python[21732]: [26-Dec-26 17:50:48 - INFO] - LakshmanMusic.core.mongo - Connecting to your Mongo Database...
+Dec 26 17:50:48 ip-172-31-45-46 python[21732]: [26-Dec-26 17:50:48 - INFO] - LakshmanMusic.core.mongo - Connected to your Mongo Database.
+Dec 26 17:50:48 ip-172-31-45-46 python[21732]: [26-Dec-26 17:50:48 - INFO] - LakshmanMusic.core.dir - Directories Updated (cleaned 0 stale temp file(s), session recovery preserved).
+Dec 26 17:50:48 ip-172-31-45-46 python[21732]: [26-Dec-26 17:50:48 - INFO] - LakshmanMusic.misc - Local Database Initialized.
+Dec 26 17:50:48 ip-172-31-45-46 python[21732]: [26-Dec-26 17:50:48 - INFO] - LakshmanMusic.core.bot - Starting Bot...
+Dec 26 17:50:50 ip-172-31-45-46 python[21732]: [26-Dec-26 17:50:50 - INFO] - LakshmanMusic.misc - Sudoers Loaded.
+Dec 26 17:50:53 ip-172-31-45-46 python[21732]: [26-Dec-26 17:50:53 - INFO] - LakshmanMusic.core.bot - Registered Telegram '/' slash-command menus for groups & DMs.
+Dec 26 17:50:53 ip-172-31-45-46 python[21732]: [26-Dec-26 17:50:53 - INFO] - LakshmanMusic.core.bot - Music Bot Started as ᴋɪᴛᴛᴜ x ᴍᴜsɪᴄ
+Dec 26 17:50:53 ip-172-31-45-46 python[21732]: [26-Dec-26 17:50:53 - INFO] - LakshmanMusic.plugins - Successfully Imported Modules...
+Dec 26 17:50:53 ip-172-31-45-46 python[21732]: [26-Dec-26 17:50:53 - INFO] - LakshmanMusic.core.userbot - Starting Assistants...
+Dec 26 17:50:55 ip-172-31-45-46 python[21732]: [26-Dec-26 17:50:55 - INFO] - LakshmanMusic.core.userbot - Assistant Started as <a href=tg://user?id=9123221197>Ｋｉｔｔｕ ♡ 🎀</a>
+Dec 26 17:50:55 ip-172-31-45-46 python[21732]: [26-Dec-26 17:50:55 - INFO] - LakshmanMusic.core.call - Starting PyTgCalls Client...
+Dec 26 17:51:05 ip-172-31-45-46 python[21732]: [26-Dec-26 17:51:05 - INFO] - LakshmanMusic.plugins.misc.join_request_dm - Join-Request Auto-DM sequential worker started.
+Dec 26 17:51:05 ip-172-31-45-46 python[21732]: [26-Dec-26 17:51:05 - INFO] - LakshmanMusic - Bot started successfully (Rich UI, Live API Switcher, Join-Request Auto-DM, Lazy VC Watchers & Temp Cleanup).
+Dec 26 17:58:49 ip-172-31-45-46 python[21732]: /home/ubuntu/MusicBotByLAKSHMANProductionReady/telegram-bot/LakshmanMusic/utils/errors.py:153: RuntimeWarning: coroutine 'CallHolder.calls' was never awaited
+Dec 26 17:58:49 ip-172-31-45-46 python[21732]:   return await func(*args, **kwargs)
+Dec 26 17:58:49 ip-172-31-45-46 python[21732]: RuntimeWarning: Enable tracemalloc to get the object allocation traceback
+Dec 26 18:05:13 ip-172-31-45-46 python[21732]: [26-Dec-26 18:05:13 - WARNING] - LakshmanMusic.utils.rich_ui - Bot API editMessageText failed:
+Dec 26 18:05:14 ip-172-31-45-46 python[21732]: [26-Dec-26 18:05:14 - WARNING] - LakshmanMusic.utils.rich_ui - editMessageText on Rich music card rejected (chat=-1005972598493 msg=7035 use_photo=True): Bad Request: BUTTON_URL_INVALID
+ubuntu@ip-172-31-45-46:~/MusicBotByLAKSHMANProductionReady$ 
